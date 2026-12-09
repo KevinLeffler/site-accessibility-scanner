@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Films from Harbour Kayak Club trips on the bay</title>
+<meta name="description" content="Short films from Harbour Kayak Club trips. This page has a video and a slide show that move by themselves.">
+<style>body { font: 16px/1.5 sans-serif; margin: 16px; } video { max-width: 100%; background: #000; }</style>
+</head>
+<body>
+<main>
+<h1>Films</h1>
+<!-- Starts by itself, loops, and cannot be paused. -->
+<div><div><video id="hero-video" autoplay loop muted playsinline width="300" height="150" src="clip.mp4"></video></div></div>
+<!-- Starts by itself, but has controls: fine. -->
+<div><div><video id="ok-video" autoplay muted controls width="300" height="150" src="clip.mp4"><track kind="captions" src="clip.vtt" srclang="en" label="English"></video></div></div>
+<!-- A slide show set to change by itself, with no pause button. -->
+<div id="slides" data-bs-ride="carousel"><p>Slide one: the slipway at dawn.</p></div>
+<!-- The same, with a pause button: fine. -->
+<div id="slides-ok" data-bs-ride="carousel"><p>Slide one: the bay at dusk.</p><button type="button">Pause slide show</button></div>
+</main>
+</body>
+</html>

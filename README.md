@@ -32,6 +32,14 @@ The app is not signed yet, so the first time you open it:
 - Pages and links are downloaded by Rust, several at once, with polite back-off when a server says "too many requests".
 - Scope like a desktop crawler: **Entire site**, **Current folder**, **Current page**, **Page and links**.
 
+## Finds the whole site
+
+- Follows the address you type to where it really goes (`example.com` to `www.example.com`, `http` to `https`, an old name to the new one). With or without `www` counts as one site.
+- Reads the site's **sitemap** files, so pages that nothing links to are checked too.
+- Includes **sub-sites** such as `shop.example.com` (can be switched off).
+- Checks pages shown inside a **frame**, and pages that are empty until their **scripts** run.
+- A scan that could not check any page says so. It never shows a score.
+
 ![A scan in progress, with pause and stop](docs/screenshots/scanning.png)
 
 ## Light-weight reports
@@ -43,6 +51,8 @@ The same header, footer or product-card problem repeats on every page of a big s
 | Area | Examples |
 |---|---|
 | Accessibility | ~90 axe-core rules for WCAG 2.0 / 2.1 / 2.2 A, AA (optional AAA) and best practices, plus: placeholder-only labels, missing `autocomplete`, timed refresh, PDF links, tiny text, keyboard focus you cannot see, links shown only by colour, tables without headers, words added by CSS |
+| Phones, zoom and motion | Every page again at 320px wide (a small phone, or 400% zoom): pages that scroll sideways, and problems in what only phones show, such as the menu button. Text cut off when spacing is widened. Videos, slide shows and animations that cannot be paused |
+| Hidden parts | Tab panels, pop-up windows, sub-menus and folded sections that only show after a click. Players and tools from other websites are listed for a person to check |
 | Keyboard | Where the Tab key goes on every page: controls it cannot reach, focus on hidden things, menus that open only with a mouse, skip links that go nowhere, Tab order that jumps around, pages that take over the Tab key |
 | Broken links | Broken pages, missing images / scripts / styles, dead external sites, `href="#"`, `javascript:` links, `localhost` / `file://` links |
 | Search engines | Title length, missing / duplicate titles and descriptions, multiple `h1`, canonical, `noindex`, Open Graph, file-name alt text |

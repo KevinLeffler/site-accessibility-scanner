@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weekend trips with Harbour Kayak Club this season</title>
+<meta name="description" content="Weekend trips with Harbour Kayak Club. This page has a box with a fixed height that cuts its text when spacing grows.">
+<style>
+  body { font: 16px/1.5 sans-serif; margin: 16px; }
+  /* Exactly two lines tall: wider spacing makes a third line, which is cut off. */
+  #tight-box { width: 300px; height: 42px; overflow: hidden; font-size: 16px; line-height: 20px; background: #fee; }
+  /* Grows with its text: fine. */
+  #roomy-box { width: 300px; min-height: 42px; overflow: hidden; font-size: 16px; line-height: 20px; background: #efe; }
+  /* Cuts its text already, on purpose: not caused by spacing. */
+  #already-cut { width: 300px; height: 20px; overflow: hidden; font-size: 16px; line-height: 20px; background: #eee; }
+</style>
+</head>
+<body>
+<main>
+<h1>Weekend trips</h1>
+<div id="tight-box">Seal Island on Saturday, back by four in the afternoon.</div>
+<div id="roomy-box">Lighthouse Point on Sunday, back by three in the afternoon.</div>
+<div id="already-cut">A long teaser line that is cut short on purpose so only its first line shows on the page at any time.</div>
+</main>
+</body>
+</html>

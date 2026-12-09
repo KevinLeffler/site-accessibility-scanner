@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Club rules for Harbour Kayak Club members and guests</title>
+<meta name="description" content="The club rules of Harbour Kayak Club. This page has a box with a fixed width that does not fit a phone screen.">
+<style>
+  body { font: 16px/1.5 sans-serif; margin: 16px; }
+  #fixed-box { width: 900px; background: #eef; padding: 8px; }
+  #scroll-box { overflow-x: auto; max-width: 100%; }
+  #scroll-box-inner { width: 900px; background: #efe; }
+  table { width: 900px; border-collapse: collapse; }
+</style>
+</head>
+<body>
+<main>
+<h1>Club rules</h1>
+<!-- Sticks out past a phone screen: the page scrolls sideways. -->
+<div id="fixed-box">Every paddler wears a buoyancy aid on the water. Nobody paddles alone. Tell the duty officer where you are going and when you plan to be back.</div>
+<!-- Wide too, but inside its own scrolling box: fine. -->
+<div id="scroll-box"><div id="scroll-box-inner">Tide times for the week, in a box that scrolls by itself.</div></div>
+<!-- A wide data table is allowed to scroll sideways. -->
+<table id="tide-table"><caption>Tide times</caption><tr><th scope="col">Day</th><th scope="col">High water</th><th scope="col">Low water</th></tr><tr><td>Saturday</td><td>09:12</td><td>15:30</td></tr></table>
+</main>
+</body>
+</html>

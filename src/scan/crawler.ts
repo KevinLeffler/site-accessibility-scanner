@@ -13,7 +13,7 @@ import { finalizeReport, makeReport, nodeKey, ruleIssue } from '../shared/report
 import { cookieIssues } from './cookies';
 import { NodeInterner, packReport, unpackReport, type PackedReport } from '../shared/pack';
 import { call, isDesktop, type FetchResult, type LinkStatusRow } from '../desktop';
-import { BlockedError, loadEngineSource, KeyboardPlan, scanHtml } from './runner';
+import { BlockedError, loadEngineSource, KeyboardPlan, PhonePlan, scanHtml } from './runner';
 import type { Sheet } from './source';
 
 export type Scope = 'site' | 'folder' | 'page' | 'links';
@@ -563,6 +563,7 @@ export class Crawler {
 
   private pagesFinished = false;
   private kb?: KeyboardPlan;
+  private phonePlan = new PhonePlan();
 
   async run(): Promise<Report> {
     this.runStarted = Date.now();
@@ -645,7 +646,7 @@ export class Crawler {
         // Desktop: fetch the page's style sheets once each (they count toward the speed limit)
         // and put them in the page, so the checker can read every style rule.
         if (isDesktop) await this.loadCss(res.html, finalUrl);
-        const page = await scanHtml(res.html, finalUrl, this.settings, host, isDesktop ? (href) => this.css.get(href) ?? null : undefined, await this.newSheets(res.html, finalUrl), (this.kb ??= new KeyboardPlan(this.settings, this.report.pages)));
+        const page = await scanHtml(res.html, finalUrl, this.settings, host, isDesktop ? (href) => this.css.get(href) ?? null : undefined, await this.newSheets(res.html, finalUrl), (this.kb ??= new KeyboardPlan(this.settings, this.report.pages)), this.phonePlan);
         page.status = res.status;
         page.stats.bytes = res.bytes;
         if (res.cookies?.length && this.settings.categories.includes('privacy')) page.issues.push(...cookieIssues(res.cookies, finalUrl, this.cookiesSeen));

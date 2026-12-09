@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weather on the bay for Harbour Kayak Club paddlers</title>
+<meta name="description" content="Weather on the bay. This page has an animation, but it switches off for people who ask for less motion.">
+<style>
+  body { font: 16px/1.5 sans-serif; margin: 16px; }
+  @keyframes drift { from { transform: translateX(0); } to { transform: translateX(40px); } }
+  #clouds { width: 200px; height: 40px; background: #eef; animation: drift 3s linear infinite alternate; }
+  /* The site listens to "reduce motion": the animation is not reported. */
+  @media (prefers-reduced-motion: reduce) { #clouds { animation: none; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Weather</h1>
+<div id="clouds">Light wind from the west.</div>
+</main>
+</body>
+</html>

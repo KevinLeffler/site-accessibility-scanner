@@ -446,6 +446,227 @@ export function extraChecks(add: Add, nodes: Nodes, isVisible: (el: Element) => 
   add('use-long-italic', nodes(runs('em, i, cite', (cs) => cs.fontStyle !== 'normal', 'h1, h2, h3, h4, h5, h6, button, label, [role=heading]').slice(0, 15), (el) => `${text(el).length} characters in italic`));
 }
 
+// ---------- phone-size screens and zoom (WCAG 1.4.10) ----------
+
+type Found = { el: Element; note: string };
+
+/** Content that needs two directions to make sense is allowed to scroll sideways. */
+const TWO_WAY = 'table, video, canvas, [role=toolbar], [role=grid], iframe[src*="maps" i], iframe[src*="map." i]';
+
+/**
+ * Run while the page is 320px wide (a small phone, or 1280px zoomed to 400%).
+ * Finds the things that stick out past the edge and make the page scroll sideways.
+ */
+export function reflowProblems(isVisible: (el: Element) => boolean): Found[] {
+  const root = document.documentElement;
+  const body = document.body;
+  if (!body) return [];
+  // The site hides sideways overflow on the whole page: nothing scrolls, so there is nothing to measure.
+  if (/hidden|clip/.test(getComputedStyle(root).overflowX) || /hidden|clip/.test(getComputedStyle(body).overflowX)) return [];
+  const vw = root.clientWidth;
+  const over = Math.max(root.scrollWidth, body.scrollWidth) - vw;
+  if (!vw || over <= 4) return [];
+  const out: Found[] = [];
+  const els = body.querySelectorAll('*');
+  for (let i = 0; i < els.length && i < 6000 && out.length < 10; i++) {
+    const el = els[i];
+    if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|BR|HEAD)$/.test(el.tagName)) continue;
+    if (out.some((x) => x.el.contains(el))) continue; // inside something already listed
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2 || r.right <= vw + 4) continue;
+    if (el.matches(TWO_WAY) || el.closest('table')) continue;
+    const cs = getComputedStyle(el);
+    if (cs.position === 'fixed' || !isVisible(el)) continue;
+    // Sits in a box that scrolls or clips by itself (a carousel, a code sample): the page does not scroll for it.
+    let boxed = false;
+    for (let a = el.parentElement; a && a !== body; a = a.parentElement) {
+      if (getComputedStyle(a).overflowX !== 'visible' && a.getBoundingClientRect().right <= vw + 4) { boxed = true; break; }
+    }
+    if (boxed) continue;
+    out.push({ el, note: `Sticks out ${Math.round(r.right - vw)}px past the edge of a 320px-wide screen (${Math.round(r.width)}px wide)` });
+  }
+  if (!out.length) out.push({ el: root, note: `The page is ${Math.round(over)}px wider than a 320px-wide screen` });
+  return out;
+}
+
+// ---------- wider text spacing (WCAG 1.4.12) ----------
+
+/**
+ * Widens line, letter, word and paragraph spacing to the amounts WCAG names, then looks for
+ * boxes whose text no longer fits and is cut off. Boxes that already cut their content are left out.
+ */
+export function textSpacingProblems(isVisible: (el: Element) => boolean): Found[] {
+  if (!document.body) return [];
+  const cands: HTMLElement[] = [];
+  const els = document.body.querySelectorAll<HTMLElement>('*');
+  for (let i = 0; i < els.length && i < 6000 && cands.length < 600; i++) {
+    const el = els[i];
+    if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG|IMG|VIDEO|IFRAME|INPUT|SELECT|TEXTAREA)$/i.test(el.tagName)) continue;
+    const cs = getComputedStyle(el);
+    if (!/hidden|clip/.test(cs.overflowX + ' ' + cs.overflowY)) continue;
+    if ((el.textContent || '').trim().length < 3) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 24 || r.height < 10 || !isVisible(el)) continue; // screen-reader-only helpers
+    if (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1) continue; // cut off already
+    cands.push(el);
+  }
+  if (!cands.length) return [];
+  const st = document.createElement('style');
+  st.textContent = '*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}p{margin-bottom:2em!important}';
+  (document.head ?? document.documentElement).appendChild(st);
+  const out: Found[] = [];
+  try {
+    // Innermost first: the box that really cuts the text, not every box around it.
+    for (let i = cands.length - 1; i >= 0 && out.length < 15; i--) {
+      const el = cands[i];
+      const down = el.scrollHeight - el.clientHeight;
+      const across = el.scrollWidth - el.clientWidth;
+      if (down <= 3 && across <= 3) continue;
+      if (out.some((x) => el.contains(x.el))) continue;
+      out.push({ el, note: `${Math.round(Math.max(down, across))}px of its content is hidden when line, letter and word spacing are widened` });
+    }
+  } finally {
+    st.remove();
+  }
+  return out.reverse();
+}
+
+// ---------- moving content, players and tools from other websites ----------
+
+const LOADER = /load|spin|skeleton|shimmer|progress|busy|wait|placeholder|pulse/i;
+const PAUSE = /\b(pause|stop)\b/i;
+const MEDIA_HOSTS = /youtube(-nocookie)?\.com\/embed|youtu\.be\/|player\.vimeo\.com|wistia\.(com|net)|loom\.com\/embed|dailymotion\.com\/embed|facebook\.com\/plugins\/video|videopress\.com|vidyard\.com|brightcove|jwplayer|jwplatform|twitch\.tv|tiktok\.com\/embed|soundcloud\.com|open\.spotify\.com\/embed|podcasts\.apple\.com|buzzsprout\.com|anchor\.fm|simplecast\.com|libsyn\.com/i;
+// Frames with nothing for a visitor to use (tag managers, sign-in helpers, bot checks).
+const SILENT_FRAMES = /googletagmanager\.com|doubleclick\.net|recaptcha|hcaptcha\.com|challenges\.cloudflare\.com|accounts\.google\.com\/gsi|about:blank/i;
+
+function nameOf(el: Element): string {
+  return ((el.textContent || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '') + ' ' + (el.getAttribute('class') || '')).slice(0, 300);
+}
+
+function hasPauseControl(scope: ParentNode): boolean {
+  return [...scope.querySelectorAll('button, [role=button], a, input[type=button]')].some((b) => PAUSE.test(nameOf(b)));
+}
+
+/** Does any style sheet change things for people who asked their system for less motion? */
+function respectsReducedMotion(): boolean {
+  const walk = (rules: CSSRuleList): boolean => {
+    for (const r of rules) {
+      if (r instanceof CSSMediaRule && /prefers-reduced-motion/i.test(r.conditionText || r.media.mediaText)) return true;
+      if ('cssRules' in r && (r as CSSGroupingRule).cssRules && walk((r as CSSGroupingRule).cssRules)) return true;
+    }
+    return false;
+  };
+  for (const sheet of document.styleSheets) {
+    try {
+      if (/prefers-reduced-motion/i.test(sheet.media.mediaText) || walk(sheet.cssRules)) return true;
+    } catch {
+      /* a style sheet the browser will not let us read */
+    }
+  }
+  return false;
+}
+
+/**
+ * Moving content with no way to stop it (WCAG 2.2.2), players from other services whose
+ * captions a person has to check, and tools from other websites that cannot be looked into.
+ */
+export function movingAndEmbedded(add: Add, nodes: Nodes, isVisible: (el: Element) => boolean, pageUrl: string): void {
+  const q = <T extends Element = Element>(s: string) => [...document.querySelectorAll<T>(s)];
+  const moving: Found[] = [];
+
+  // Videos that start by themselves and offer no controls.
+  for (const v of q<HTMLVideoElement>('video[autoplay]')) {
+    if (v.hasAttribute('controls') || !isVisible(v)) continue;
+    if (hasPauseControl(v.parentElement?.parentElement ?? document)) continue;
+    moving.push({ el: v, note: `Video starts by itself${v.hasAttribute('loop') ? ' and loops' : ''}, with no controls and no pause button` });
+  }
+
+  // Slide shows set to change by themselves.
+  const SLIDERS = '[data-ride="carousel"], [data-bs-ride="carousel"], [data-bs-ride="true"], [data-autoplay="true"], [data-autoplay="1"], [data-auto-play="true"], [data-slick*="autoplay"], [data-flickity*="autoPlay"], [data-swiper-autoplay], [data-cycle-timeout], [aria-roledescription="carousel" i][aria-live="off"]';
+  for (const s of q(SLIDERS)) {
+    if (!isVisible(s) || moving.some((m) => m.el.contains(s) || s.contains(m.el))) continue;
+    if (/autoplay["']?\s*:\s*false/i.test(s.getAttribute('data-slick') || '') || hasPauseControl(s)) continue;
+    moving.push({ el: s, note: 'Slide show changes by itself and has no pause button' });
+  }
+
+  // Animations that never end (or run longer than 5 seconds), unless the site handles "reduce motion".
+  if (typeof document.getAnimations === 'function' && !respectsReducedMotion() && !hasPauseControl(document)) {
+    const seen = new Set<Element>();
+    for (const a of document.getAnimations()) {
+      if (moving.length >= 10) break;
+      const eff = a.effect as KeyframeEffect | null;
+      const el = eff?.target;
+      if (!el || seen.has(el) || a.playState !== 'running') continue;
+      seen.add(el);
+      const t = eff.getComputedTiming();
+      const end = Number(t.endTime);
+      if (!(t.iterations === Infinity || end > 5000)) continue;
+      const name = (a as CSSAnimation).animationName || 'animation';
+      if (LOADER.test(name + ' ' + (el.getAttribute('class') || '') + ' ' + el.id) || el.closest('[aria-busy="true"], [role=progressbar], [role=status]')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 24 || r.height < 24 || !isVisible(el)) continue;
+      if (moving.some((m) => m.el.contains(el))) continue;
+      moving.push({ el, note: `The "${name}" animation ${t.iterations === Infinity ? 'never stops' : `runs for ${Math.round(end / 1000)} seconds`}; there is no pause button and no prefers-reduced-motion rule` });
+    }
+  }
+  const noteOf = (list: Found[]) => (el: Element) => list.find((x) => x.el === el)?.note;
+  add('a11y-motion-no-pause', nodes(moving.slice(0, 15).map((x) => x.el), noteOf(moving)));
+
+  // Players and tools that come from other websites.
+  let pageHost = '';
+  try { pageHost = new URL(pageUrl).hostname.replace(/^www\./, ''); } catch { /* unknown */ }
+  const media: Found[] = [];
+  const tools: Found[] = [];
+  for (const f of q<HTMLIFrameElement>('iframe[src], iframe[data-src], embed[src], object[data]')) {
+    const src = f.getAttribute('src') || f.getAttribute('data-src') || f.getAttribute('data') || '';
+    let u: URL;
+    try { u = new URL(src, document.baseURI); } catch { continue; }
+    if (!/^https?:$/.test(u.protocol) || SILENT_FRAMES.test(u.href)) continue;
+    const host = u.hostname.replace(/^www\./, '');
+    if (MEDIA_HOSTS.test(u.href)) { media.push({ el: f, note: `Player from ${host}: check captions (video) or a transcript (audio)` }); continue; }
+    if (!pageHost || host === pageHost || host.endsWith('.' + pageHost) || pageHost.endsWith('.' + host)) continue; // this site's own page: checked as a page
+    const w = parseFloat(f.getAttribute('width') || '') || f.getBoundingClientRect().width;
+    const h = parseFloat(f.getAttribute('height') || '') || f.getBoundingClientRect().height;
+    if (w < 20 || h < 20 || !isVisible(f)) continue; // tracking frames nobody sees
+    const title = f.getAttribute('title')?.trim();
+    tools.push({ el: f, note: `From ${host}${title ? ` ("${title.slice(0, 60)}")` : ''}: test it with the keyboard and a screen reader` });
+  }
+  for (const a of q<HTMLAudioElement>('audio')) if (a.hasAttribute('controls') || a.hasAttribute('autoplay')) media.push({ el: a, note: 'Audio: needs a written transcript on the page or linked next to the player' });
+  add('a11y-embedded-media', nodes(media.slice(0, 15).map((x) => x.el), noteOf(media)), 'review');
+  add('a11y-frame-not-checked', nodes(tools.slice(0, 15).map((x) => x.el), noteOf(tools)), 'review');
+}
+
+// ---------- parts of the page that stay hidden until something opens them ----------
+
+/**
+ * Tab panels, pop-up windows, sub-menus and folded sections that are hidden right now.
+ * Visitors open them with a click, so what is inside must work too.
+ */
+export function hiddenParts(): Element[] {
+  const hidden = (el: Element) => !(el as HTMLElement).getClientRects().length || getComputedStyle(el).visibility === 'hidden';
+  const found = new Set<Element>();
+  const take = (el: Element | null) => {
+    if (!el || el === document.body || el === document.documentElement || !hidden(el)) return;
+    if (!el.querySelector('a[href], button, input, select, textarea, img, svg, iframe, [role]')) return;
+    found.add(el);
+  };
+  const safe = <T,>(f: () => T, or: T): T => { try { return f(); } catch { return or; } };
+  for (const el of safe(() => [...document.querySelectorAll('[role=tabpanel], [role=dialog], [role=alertdialog], dialog, [role=menu], [aria-modal="true"], [popover], .modal, .tab-pane, .collapse, .accordion-collapse, .accordion-content, .accordion-panel, .offcanvas, .dropdown-menu, .sub-menu, nav ul ul, [role=navigation] ul ul')], [] as Element[])) take(el);
+  // Whatever a control the visitor can see says it opens.
+  for (const c of document.querySelectorAll('[aria-controls], [data-target], [data-bs-target], [popovertarget], a[href^="#"]')) {
+    if (hidden(c)) continue;
+    const refs = [c.getAttribute('aria-controls'), c.getAttribute('popovertarget'), c.getAttribute('data-target'), c.getAttribute('data-bs-target'), c.getAttribute('href')];
+    for (const ref of refs) {
+      for (const id of (ref || '').split(/\s+/)) {
+        const clean = id.replace(/^#/, '');
+        if (clean && /^[\w-]+$/.test(clean)) take(document.getElementById(clean));
+      }
+    }
+  }
+  // Outermost only, and not too many.
+  return [...found].filter((el) => ![...found].some((o) => o !== el && o.contains(el))).slice(0, 30);
+}
+
 // ---------- words for the spelling check ----------
 
 /** Lower-case words of the visible text, each with the first element it appears in. */

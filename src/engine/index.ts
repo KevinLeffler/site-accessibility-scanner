@@ -8,7 +8,7 @@ import { DEFAULT_SETTINGS } from '../shared/types';
 import { RULES } from './rules';
 import { AXE_HINTS, COMMONLY_CITED } from './axeHints';
 import { wcag3For } from './wcag3';
-import { collectWords, extraChecks, focusRuleMatcher } from './extras';
+import { collectWords, extraChecks, focusRuleMatcher, hiddenParts, movingAndEmbedded, reflowProblems, textSpacingProblems } from './extras';
 import { keyboardChecks } from './keyboard';
 import { judgeContrast } from './contrast';
 import { finalizeReport, groupProblems, makeReport, overallScore, ruleIssue, scoreCategories, TOOL_NAME } from '../shared/report';
@@ -22,7 +22,32 @@ export interface EngineOptions {
   focusCheck?: boolean;
   /** Run the keyboard test on this page. */
   keyboard?: boolean;
+  /** On a phone-size screen, also run the full accessibility checks (not just the sideways-scroll check). */
+  phoneDeep?: boolean;
+  /** Asks the app to make the page this wide (null = back to normal). False when nothing can resize it. */
+  resize?: (width: number | null) => Promise<boolean>;
 }
+
+/** One run of the accessibility engine. The main run has no limits. */
+interface AxePass {
+  /** Only look inside these parts of the page. */
+  include?: Element[];
+  /** Only these rules. */
+  rules?: string[];
+  /** Definite failures only: no "needs manual review" results. */
+  failuresOnly?: boolean;
+  /** Keep this finding? */
+  keep?: (rule: string, n: axe.NodeResult) => boolean;
+  /** Put in front of each note, to say where the problem shows. */
+  where?: string;
+}
+
+/** Width of a small phone, and of a 1280px desktop window zoomed to 400% (WCAG 1.4.10). */
+const PHONE_WIDTH = 320;
+
+// Rules that still make sense for a part of the page that was hidden a moment ago
+// (names, labels, alternatives). Colour and layout rules do not: the part is shown out of place.
+const HIDDEN_PART_RULES = ['image-alt', 'input-image-alt', 'area-alt', 'role-img-alt', 'svg-img-alt', 'button-name', 'link-name', 'input-button-name', 'label', 'select-name', 'aria-input-field-name', 'aria-toggle-field-name', 'aria-command-name', 'aria-dialog-name', 'frame-title', 'aria-allowed-attr', 'aria-required-attr', 'aria-valid-attr', 'aria-valid-attr-value', 'aria-roles'];
 
 const MAX_NODES = 40;
 
@@ -135,14 +160,18 @@ function shortSummary(text?: string): string | undefined {
   return lines.slice(0, /contrast/i.test(lines[0] || '') ? 1 : 2).join('; ').slice(0, 300);
 }
 
-async function runAxe(settings: ScanSettings): Promise<Issue[]> {
-  const res = await axe.run(document, {
-    runOnly: { type: 'tag', values: axeTags(settings) },
-    resultTypes: ['violations', 'incomplete'],
+const targetOf = (n: axe.NodeResult) => n.target.map((t) => (Array.isArray(t) ? t.join(' >>> ') : String(t))).join(' >>> ');
+
+async function runAxe(settings: ScanSettings, pass: AxePass = {}): Promise<Issue[]> {
+  const res = await axe.run(pass.include?.length ? { include: pass.include } : document, {
+    runOnly: pass.rules ? { type: 'rule', values: pass.rules } : { type: 'tag', values: axeTags(settings) },
+    resultTypes: pass.failuresOnly ? ['violations'] : ['violations', 'incomplete'],
     elementRef: false,
   } as axe.RunOptions);
   const out: Issue[] = [];
   const convert = (r: axe.Result, kind: 'violation' | 'review') => {
+    if (pass.keep) r = { ...r, nodes: r.nodes.filter((n) => pass.keep!(r.id, n)) };
+    if (!r.nodes.length) return;
     const { standards, level } = standardsFromTags(r.tags);
     const w3 = wcag3For(r.id);
     if (w3) standards.push(w3);
@@ -161,15 +190,15 @@ async function runAxe(settings: ScanSettings): Promise<Issue[]> {
       helpUrl: r.helpUrl,
       source: 'axe-core',
       nodes: r.nodes.slice(0, MAX_NODES).map((n) => ({
-        selector: n.target.map((t) => (Array.isArray(t) ? t.join(' >>> ') : String(t))).join(' >>> '),
+        selector: targetOf(n),
         html: n.html.length > 260 ? n.html.slice(0, 260) + '...' : n.html,
-        note: shortSummary(n.failureSummary),
+        note: pass.where ? pass.where + (shortSummary(n.failureSummary) ?? '') : shortSummary(n.failureSummary),
       })),
     });
   };
   for (const r of res.violations) convert(r, 'violation');
   const iconContrast: axe.NodeResult[] = [];
-  for (const r of res.incomplete) {
+  for (const r of pass.failuresOnly ? [] : res.incomplete) {
     // Frames from other sites (maps, videos) cannot be checked from here. Whether each
     // one has a title is checked on its own (frame-title), which is the part the owner controls.
     if (r.id === 'frame-tested') continue;
@@ -208,6 +237,85 @@ async function runAxe(settings: ScanSettings): Promise<Issue[]> {
       html: n.html.length > 260 ? n.html.slice(0, 260) + '...' : n.html,
       note: n.failureSummary,
     }))));
+  return out;
+}
+
+const noteFrom = (list: { el: Element; note: string }[]) => (el: Element) => list.find((x) => x.el === el)?.note;
+
+/** "rule|selector" of everything found so far, so a second look does not report it again. */
+function foundSoFar(issues: Issue[]): Set<string> {
+  return new Set(issues.flatMap((i) => i.nodes.map((n) => i.rule + '|' + n.selector)));
+}
+
+/**
+ * Tab panels, pop-up windows, sub-menus and other parts that are hidden until a visitor
+ * opens them. They are shown for a moment so their names, labels and picture
+ * descriptions can be checked, then put back.
+ */
+async function checkHiddenParts(settings: ScanSettings, issues: Issue[]): Promise<Issue[]> {
+  const parts = hiddenParts();
+  if (!parts.length) return [];
+  const MARK = 'data-sitescan-reveal';
+  const undo: (() => void)[] = [];
+  const show = (el: Element) => {
+    if (el.hasAttribute(MARK)) return;
+    el.setAttribute(MARK, '');
+    undo.push(() => el.removeAttribute(MARK));
+    for (const attr of ['aria-hidden', 'hidden', 'inert']) {
+      if (!el.hasAttribute(attr)) continue;
+      const v = el.getAttribute(attr)!;
+      el.removeAttribute(attr);
+      undo.push(() => el.setAttribute(attr, v));
+    }
+  };
+  // The part itself, and any hidden box around it.
+  for (const part of parts)
+    for (let a: Element | null = part; a && a !== document.body; a = a.parentElement)
+      if (a === part || !(a as HTMLElement).getClientRects().length) show(a);
+  const st = document.createElement('style');
+  st.textContent = `[${MARK}]{display:block!important;visibility:visible!important;opacity:1!important;height:auto!important;max-height:none!important;position:static!important;transform:none!important;clip:auto!important;clip-path:none!important;content-visibility:visible!important}`;
+  (document.head ?? document.documentElement).appendChild(st);
+  const have = foundSoFar(issues);
+  try {
+    return await runAxe(settings, {
+      include: parts,
+      rules: HIDDEN_PART_RULES,
+      failuresOnly: true,
+      keep: (rule, n) => !have.has(rule + '|' + targetOf(n)),
+      where: 'Inside a part of the page that is hidden until it is opened. ',
+    });
+  } finally {
+    st.remove();
+    for (const f of undo.reverse()) f();
+  }
+}
+
+/**
+ * The page on a phone-size screen. Always: does it scroll sideways (WCAG 1.4.10)?
+ * On a few pages of each layout: the full checks, for what only shows on a phone
+ * (the menu button, the phone menu) and for buttons that become too small to tap.
+ */
+async function phoneChecks(settings: ScanSettings, opts: EngineOptions, wide: WeakSet<Element> | null, issues: Issue[]): Promise<Issue[]> {
+  const out: Issue[] = [];
+  if (!opts.resize || !(await opts.resize(PHONE_WIDTH))) return out;
+  if (Math.abs(window.innerWidth - PHONE_WIDTH) > 40) return out; // the page did not change size
+  const sideways = reflowProblems(isVisible);
+  if (sideways.length) out.push(ruleIssue('a11y-reflow', nodes(sideways.map((x) => x.el), noteFrom(sideways))));
+  if (opts.phoneDeep && wide) {
+    const have = foundSoFar(issues);
+    out.push(
+      ...(await runAxe(settings, {
+        failuresOnly: true,
+        where: 'On a phone-size screen (320px wide). ',
+        keep: (rule, n) => {
+          if (have.has(rule + '|' + targetOf(n))) return false;
+          if (rule === 'target-size') return true; // things that fit a mouse can be too small for a finger
+          const el = elementFor(n);
+          return !!el && !wide.has(el); // only what a wide screen does not show
+        },
+      })),
+    );
+  }
   return out;
 }
 
@@ -383,6 +491,9 @@ function customChecks(pageUrl: string, settings: ScanSettings, focusCheck = true
   // --- tables, words in CSS, colour-only links, keyboard focus (WCAG 2.4.7), readability
   extraChecks(add, nodes, isVisible, { focus: true });
   void focusCheck;
+
+  // --- moving content with no pause, players and tools from other websites
+  movingAndEmbedded(add, nodes, isVisible, pageUrl);
 
   // --- WCAG 3 draft: readable blocks of text
   if (settings.standard === 'wcag3') {
@@ -575,7 +686,15 @@ export async function scanDocument(opts: EngineOptions = {}): Promise<PageResult
   const settings = { ...DEFAULT_SETTINGS, ...(opts.settings ?? {}) };
   const pageUrl = opts.pageUrl ?? location.href;
   const issues: Issue[] = [];
-  if (settings.categories.includes('accessibility')) {
+  const a11y = settings.categories.includes('accessibility');
+  // Folded sections open with one click, so what is inside them is part of the page:
+  // open them for the checks, and fold them again at the end.
+  const folded = a11y ? [...document.querySelectorAll('details:not([open])')] : [];
+  for (const d of folded) d.setAttribute('open', '');
+  const phone = a11y && settings.phone !== false && !!opts.resize;
+  // What a wide screen shows, to tell apart later what only a phone shows.
+  const wide = phone && opts.phoneDeep ? new WeakSet<Element>([...document.querySelectorAll('body *')].filter(isVisible)) : null;
+  if (a11y) {
     try {
       issues.push(...(await runAxe(settings)));
     } catch (e) {
@@ -598,6 +717,29 @@ export async function scanDocument(opts: EngineOptions = {}): Promise<PageResult
       /* the keyboard test must never stop the rest of the page's checks */
     }
   }
+  if (a11y) {
+    // None of these extra looks may stop the rest of the page's checks.
+    try {
+      issues.push(...(await checkHiddenParts(settings, issues)));
+    } catch {
+      /* skip */
+    }
+    try {
+      const cut = textSpacingProblems(isVisible);
+      if (cut.length) issues.push(ruleIssue('a11y-text-spacing', nodes(cut.map((x) => x.el), noteFrom(cut))));
+    } catch {
+      /* skip */
+    }
+    if (phone) {
+      try {
+        issues.push(...(await phoneChecks(settings, opts, wide, issues)));
+      } catch {
+        /* skip */
+      } finally {
+        await opts.resize!(null).catch(() => false);
+      }
+    }
+  }
   // axe-core's own check for links in text may have reported the same links; keep one report per link.
   const axeLinks = issues.find((i) => i.rule === 'link-in-text-block');
   if (axeLinks) {
@@ -618,7 +760,7 @@ export async function scanDocument(opts: EngineOptions = {}): Promise<PageResult
   }
   const desc = document.head?.querySelector('meta[name="description" i]')?.getAttribute('content')?.trim();
   const canonical = document.querySelector('link[rel~="canonical" i]')?.getAttribute('href') ?? undefined;
-  return {
+  const result: PageResult = {
     url: pageUrl,
     title: document.title.trim(),
     scannedAt: new Date().toISOString(),
@@ -636,6 +778,8 @@ export async function scanDocument(opts: EngineOptions = {}): Promise<PageResult
       tabStops,
     },
   };
+  for (const d of folded) d.removeAttribute('open');
+  return result;
 }
 
 /** Called inside the web app's sandboxed frame. Sends the result to the app. */
@@ -643,7 +787,28 @@ let childStarted = false;
 export function childRun(id: string, opts: EngineOptions): void {
   if (childStarted) return;
   childStarted = true;
-  scanDocument(opts)
+  // The app owns the frame this page sits in: ask it to change the width, and wait for its answer.
+  const resize = (width: number | null) =>
+    new Promise<boolean>((done) => {
+      // Going back to the normal width: nothing waits for it.
+      if (width == null) {
+        parent.postMessage({ type: 'sitescan:resize', id, width }, '*');
+        return done(true);
+      }
+      const finish = (ok: boolean) => {
+        removeEventListener('message', onMsg);
+        clearTimeout(timer);
+        done(ok);
+      };
+      const onMsg = (e: MessageEvent) => {
+        // A short wait lets the page (and its scripts, when they run) settle at the new width.
+        if (e.source === parent && e.data?.type === 'sitescan:resized' && e.data.id === id) setTimeout(() => finish(true), opts.settings?.runScripts ? 120 : 30);
+      };
+      const timer = setTimeout(() => finish(false), 1500);
+      addEventListener('message', onMsg);
+      parent.postMessage({ type: 'sitescan:resize', id, width }, '*');
+    });
+  scanDocument({ ...opts, resize })
     .then((result) => parent.postMessage({ type: 'sitescan:page', id, result }, '*'))
     .catch((e) => parent.postMessage({ type: 'sitescan:page', id, error: String(e && (e as Error).message || e) }, '*'));
 }

@@ -61,6 +61,8 @@ let browser;
 export async function scan(appPort, address, settings = {}, { timeout = 180000 } = {}) {
   browser ??= await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  // The checks never touch the internet: only this computer's own test servers answer.
+  await ctx.route((url) => !/^(127\.0\.0\.1|localhost|\[::1\]|.+\.localhost)$/.test(url.hostname), (r) => r.abort());
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));

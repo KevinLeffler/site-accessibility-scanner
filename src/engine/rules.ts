@@ -444,6 +444,43 @@ export const RULES: Record<string, RuleMeta> = {
     standards: ['WCAG 2.0 A 1.4.1', 'WCAG technique G183'], wcagLevel: 'A', commonlyCited: true,
   },
 
+  // ---- Accessibility: phone screens, zoom, spacing, motion, embedded parts ----
+  'a11y-reflow': {
+    category: 'accessibility', severity: 'serious',
+    title: 'Page scrolls sideways on a phone or when zoomed in',
+    why: 'On a screen 320px wide (a small phone, or a desktop browser zoomed to 400%) part of the page sticks out past the edge. People with low vision who zoom in have to scroll left and right to read every line.',
+    fix: 'Let the element shrink with the screen: use max-width: 100% and relative widths instead of fixed pixel widths, let long words and addresses wrap (overflow-wrap: anywhere), and give wide tables their own scrolling box.',
+    standards: ['WCAG 2.1 AA 1.4.10'], wcagLevel: 'AA',
+  },
+  'a11y-text-spacing': {
+    category: 'accessibility', severity: 'moderate',
+    title: 'Text is cut off when people widen its spacing',
+    why: 'People with dyslexia or low vision set wider line, letter and word spacing in their browser. Here the text then no longer fits its box and part of it is hidden.',
+    fix: 'Do not give boxes that hold text a fixed height with hidden overflow. Use min-height (or no height) so the box grows with its text, and avoid white-space: nowrap on text people need to read.',
+    standards: ['WCAG 2.1 AA 1.4.12'], wcagLevel: 'AA',
+  },
+  'a11y-motion-no-pause': {
+    category: 'accessibility', severity: 'moderate',
+    title: 'Moving content cannot be paused',
+    why: 'Something on the page keeps moving by itself (a video, a slide show or an animation) and there is no way to stop it. Movement that never stops makes reading hard or impossible for people with attention or vestibular disabilities.',
+    fix: 'Add a visible pause or stop button, or stop the movement within 5 seconds. For a video, add the controls attribute. For animations, also switch them off inside @media (prefers-reduced-motion: reduce).',
+    standards: ['WCAG 2.0 A 2.2.2'], wcagLevel: 'A',
+  },
+  'a11y-embedded-media': {
+    category: 'accessibility', severity: 'moderate', kind: 'review',
+    title: 'Video or audio from another service: check captions and transcript',
+    why: 'The player is loaded from another website, so the scan cannot see inside it. Videos need captions and audio needs a written transcript, or deaf visitors get nothing. Missing captions are often named in ADA complaints.',
+    fix: 'Open each video and switch captions on to check they exist and are correct (automatic captions need editing). For audio, put a transcript on the page or link to one next to the player.',
+    standards: ['WCAG 2.0 A 1.2.2', 'WCAG 2.0 A 1.2.1'], wcagLevel: 'A',
+  },
+  'a11y-frame-not-checked': {
+    category: 'accessibility', severity: 'minor', kind: 'review',
+    title: 'Part of the page comes from another website and was not checked',
+    why: 'A booking form, map, chat box or other tool from another company sits inside the page. The scan cannot look inside it, but your visitors use it as part of your site, and you answer for it.',
+    fix: 'Try each embedded tool with the keyboard only and with a screen reader. If it fails, ask the company for its accessibility statement (often called a VPAT), switch to a tool that passes, or offer the same thing another way (a phone number, a plain form).',
+    standards: ['WCAG 2.0 A 4.1.2'],
+  },
+
   // ---- Browsers & phones: CSS support ----
   'compat-css-feature': {
     category: 'compatibility', severity: 'minor',

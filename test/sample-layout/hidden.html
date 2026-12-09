@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Boats you can borrow at Harbour Kayak Club</title>
+<meta name="description" content="The club boats at Harbour Kayak Club. This page has tabs, a pop-up, a folded section and a sub-menu that start hidden.">
+<style>
+  body { font: 16px/1.5 sans-serif; margin: 16px; }
+  nav ul ul { display: none; }
+</style>
+</head>
+<body>
+<header><nav aria-label="Boats">
+<ul>
+  <li><a href="index.html">Home page</a>
+    <!-- A sub-menu that opens on click. Its second link has no text. -->
+    <ul><li><a href="fits.html">Membership</a></li><li><a href="wide.html" id="sub-empty-link"></a></li></ul>
+  </li>
+</ul>
+</nav></header>
+<main>
+<h1>Club boats</h1>
+<div role="tablist" aria-label="Kinds of boat">
+  <button type="button" role="tab" id="tab1" aria-selected="true" aria-controls="panel1">Sea kayaks</button>
+  <button type="button" role="tab" id="tab2" aria-selected="false" aria-controls="panel2">Canoes</button>
+</div>
+<div role="tabpanel" id="panel1" aria-labelledby="tab1"><p>Twelve sea kayaks, in three sizes.</p></div>
+<!-- The second tab is hidden until someone clicks it. Its picture and button have no names. -->
+<div role="tabpanel" id="panel2" aria-labelledby="tab2" hidden>
+  <p>Four open canoes for families.</p>
+  <img src="canoe.png" id="panel-img">
+  <button type="button" id="panel-btn"><svg aria-hidden="true" width="16" height="16"><circle cx="8" cy="8" r="6"/></svg></button>
+</div>
+<!-- A folded section: opens with one click. -->
+<details><summary>Repair log</summary><img src="repair.png" id="details-img"></details>
+<!-- A pop-up window that is closed. -->
+<button type="button" aria-controls="care-dialog" aria-haspopup="dialog">How to look after a boat</button>
+<dialog id="care-dialog" aria-label="Boat care"><img src="care.png" id="dialog-img"><button type="button">Close</button></dialog>
+<!-- A hidden trap for spam robots. Visitors never see it: must not be reported. -->
+<form action="join.html"><label for="who">Your name</label> <input id="who" name="who" autocomplete="name"><input type="text" name="website" id="honeypot" style="display:none" tabindex="-1"><button>Send</button></form>
+</main>
+</body>
+</html>

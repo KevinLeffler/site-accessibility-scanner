@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visit Harbour Kayak Club: map, booking and a film</title>
+<meta name="description" content="How to visit Harbour Kayak Club. This page shows a film, a podcast and a booking form that come from other websites.">
+<style>body { font: 16px/1.5 sans-serif; margin: 16px; } iframe { max-width: 100%; border: 0; }</style>
+</head>
+<body>
+<main>
+<h1>Visit us</h1>
+<!-- A film from a video service: a person has to check its captions. -->
+<iframe id="film" src="https://www.youtube-nocookie.com/embed/abc123" title="A film of the club" width="300" height="170"></iframe>
+<!-- Audio on the page: needs a transcript. -->
+<audio id="podcast" controls src="episode.mp3"></audio>
+<!-- A booking form from another company: the scan cannot look inside it. -->
+<iframe id="booking" src="https://booking.example.net/widget/harbour" title="Book a course" width="300" height="300"></iframe>
+<!-- A tracking frame nobody sees: not reported. -->
+<iframe id="tracker" src="https://www.googletagmanager.com/ns.html?id=GTM-TEST" height="0" width="0" style="display:none;visibility:hidden" title="tracker"></iframe>
+</main>
+</body>
+</html>

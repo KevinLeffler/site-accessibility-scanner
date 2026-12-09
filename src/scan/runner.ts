@@ -44,7 +44,7 @@ const NON_PAGE = /\.(pdf|jpe?g|png|gif|webp|svg|avif|ico|zip|rar|7z|gz|mp4|mp3|w
 
 // ---------- one page in the frame ----------
 
-function prepareHtml(html: string, pageUrl: string, settings: ScanSettings, id: string, inlineCss?: (href: string) => string | null, keyboard = false): string {
+function prepareHtml(html: string, pageUrl: string, settings: ScanSettings, id: string, inlineCss?: (href: string) => string | null, keyboard = false, phoneDeep = false): string {
   const hadDoctype = /^\s*(<!--[\s\S]*?-->\s*)*<!doctype/i.test(html);
   const doc = new DOMParser().parseFromString(html, 'text/html');
   // Disarm what could run or navigate inside the sandbox.
@@ -94,7 +94,7 @@ function prepareHtml(html: string, pageUrl: string, settings: ScanSettings, id: 
   // Trying keyboard focus inside the page can pull focus out of the app; skip it while someone is typing.
   const el = document.activeElement;
   const typing = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement;
-  const opts = JSON.stringify({ pageUrl, settings, focusCheck: !typing, keyboard }).replace(/</g, '\\u003c');
+  const opts = JSON.stringify({ pageUrl, settings, focusCheck: !typing, keyboard, phoneDeep }).replace(/</g, '\\u003c');
   const boot = doc.createElement('script');
   // The desktop app puts the checker straight into the page (no extra request);
   // the browser version loads it by address.
@@ -127,14 +127,17 @@ export async function scanHtml(
   inlineCss?: (href: string) => string | null,
   sheets: Sheet[] = [],
   plan?: KeyboardPlan,
+  phonePlan?: PhonePlan,
 ): Promise<PageResult> {
   const layout = layoutKey(html);
   const keyboard = plan ? plan.take(layout) : settings.keyboard !== 'off';
-  let page = await scanInFrame(html, pageUrl, settings, host, inlineCss, keyboard);
+  // The full checks on a phone-size screen: a few pages of each layout (every page of a short job).
+  const phoneDeep = settings.phone !== false && (phonePlan ? phonePlan.take(layout) : true);
+  let page = await scanInFrame(html, pageUrl, settings, host, inlineCss, keyboard, phoneDeep);
   // A page that is almost empty until its scripts run: look again with the scripts on,
   // or most of what visitors see would never be checked.
   if (!page.error && page.needsScripts && !settings.runScripts) {
-    const again = await scanInFrame(html, pageUrl, { ...settings, runScripts: true }, host, inlineCss, keyboard);
+    const again = await scanInFrame(html, pageUrl, { ...settings, runScripts: true }, host, inlineCss, keyboard, phoneDeep);
     if (!again.error && again.stats.elements > page.stats.elements) {
       // Keep the first look's finding that the content only exists after scripts run.
       again.issues.push(...page.issues.filter((i) => i.rule === 'ai-js-only-content'));
@@ -206,6 +209,26 @@ export class KeyboardPlan {
   }
 }
 
+/** Pages that get the full checks on a phone-size screen: a few of each layout. */
+export const PHONE_PER_LAYOUT = 3;
+export const PHONE_MAX_PAGES = 300;
+
+/**
+ * Decides which pages get the full phone-size checks. What only a phone shows (the menu
+ * button, the phone menu) comes from the page template, so a few pages of each layout find it.
+ * Every page still gets the quick sideways-scroll check.
+ */
+export class PhonePlan {
+  private counts = new Map<string, number>();
+  private total = 0;
+  take(layout: string): boolean {
+    if ((this.counts.get(layout) ?? 0) >= PHONE_PER_LAYOUT || this.total >= PHONE_MAX_PAGES) return false;
+    this.counts.set(layout, (this.counts.get(layout) ?? 0) + 1);
+    this.total++;
+    return true;
+  }
+}
+
 /** <a href> links in the HTML as sent by the server, that the checked page no longer has. */
 function rawLinks(html: string, pageUrl: string, have: LinkInfo[]): LinkInfo[] {
   const known = new Set(have.filter((l) => l.type === 'a').map((l) => stripHash(l.href)));
@@ -242,6 +265,7 @@ function scanInFrame(
   host: HTMLElement,
   inlineCss?: (href: string) => string | null,
   keyboard = false,
+  phoneDeep = false,
 ): Promise<PageResult> {
   const id = newId();
   const frame = document.createElement('iframe');
@@ -255,7 +279,7 @@ function scanInFrame(
     frame.classList.remove('loading');
     for (const old of host.querySelectorAll('.scan-frame.old')) old.remove();
   }, { once: true });
-  frame.srcdoc = prepareHtml(html, pageUrl, settings, id, inlineCss, keyboard);
+  frame.srcdoc = prepareHtml(html, pageUrl, settings, id, inlineCss, keyboard, phoneDeep);
   return new Promise<PageResult>((resolve) => {
     const started = Date.now();
     const hadFocus = document.activeElement as HTMLElement | null;
@@ -273,7 +297,15 @@ function scanInFrame(
       stats: { elements: 0, images: 0, links: 0, forms: 0, durationMs: Date.now() - started },
     });
     const onMsg = (e: MessageEvent) => {
-      if (e.source !== frame.contentWindow || e.data?.type !== 'sitescan:page' || e.data.id !== id) return;
+      if (e.source !== frame.contentWindow || e.data?.id !== id) return;
+      // The checker asks for a phone-size page (320px) and later for the normal width back.
+      if (e.data.type === 'sitescan:resize') {
+        const w = Number(e.data.width);
+        frame.style.width = w >= 200 && w <= 2000 ? w + 'px' : '';
+        frame.contentWindow?.postMessage({ type: 'sitescan:resized', id }, '*');
+        return;
+      }
+      if (e.data.type !== 'sitescan:page') return;
       if (e.data.error) done(fail('Checker error: ' + e.data.error));
       else done({ ...(e.data.result as PageResult), url: pageUrl });
     };
@@ -382,6 +414,7 @@ export async function scanUrl(start: string, settings: ScanSettings, host: HTMLE
   const known = new Map<string, number>();
   const checkedSheets = new Set<string>();
   const kb = new KeyboardPlan(settings);
+  const phonePlan = new PhonePlan();
   const log: ScanProgress['log'] = [];
   while (queue.length && report.pages.length < pageLimit(settings) && !signal.aborted) {
     const url = queue.shift()!;
@@ -403,7 +436,7 @@ export async function scanUrl(start: string, settings: ScanSettings, host: HTMLE
       }
       continue;
     }
-    const page = await scanHtml(fetched.text, fetched.finalUrl, settings, host, undefined, await sameSiteSheets(fetched.text, fetched.finalUrl, checkedSheets, proxy), kb);
+    const page = await scanHtml(fetched.text, fetched.finalUrl, settings, host, undefined, await sameSiteSheets(fetched.text, fetched.finalUrl, checkedSheets, proxy), kb, phonePlan);
     page.status = fetched.status;
     page.stats.bytes = fetched.bytes;
     report.pages.push(page);
@@ -464,6 +497,7 @@ export async function scanFiles(files: SiteFile[], label: string, settings: Scan
   const log: ScanProgress['log'] = [];
   const checkedSheets = new Set<string>();
   const kb = new KeyboardPlan(settings);
+  const phonePlan = new PhonePlan();
   const limit = Math.min(pages.length, pageLimit(settings));
   for (let i = 0; i < limit && !signal.aborted; i++) {
     const f = pages[i];
@@ -481,7 +515,7 @@ export async function scanFiles(files: SiteFile[], label: string, settings: Scan
       checkedSheets.add(sf.path);
       sheets.push({ href: sf.path, text: cssCache.get(sf.path.toLowerCase()) ?? '' });
     }
-    const page = await scanHtml(html, url, settings, host, inlineCss, sheets, kb);
+    const page = await scanHtml(html, url, settings, host, inlineCss, sheets, kb, phonePlan);
     page.stats.bytes = f.file.size;
     report.pages.push(page);
     log.push({ url: f.path, issues: page.issues.filter((x) => x.kind === 'violation').length, error: page.error });
