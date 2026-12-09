@@ -155,7 +155,7 @@ fn blank() -> Url {
 
 /// Hides the sign-in window and empties it, without closing it (see the top of this file).
 fn put_away(win: &WebviewWindow) {
-    let _ = win.hide();
+    crate::hide_for_sure(win);
     let _ = win.navigate(blank());
 }
 
@@ -264,19 +264,25 @@ pub async fn signin_open(app: AppHandle, url: String) -> Result<(), String> {
     let host = target.host_str().unwrap_or_default().to_string();
     *app.state::<App>().signin_for.lock().unwrap() = Some(bare(&host));
     let title = format!("Sign in to {host}. Then press Done in Site Accessibility Scanner.");
+    let quiet = crate::quiet_windows();
     if let Some(w) = app.get_webview_window(WINDOW) {
         w.navigate(target).map_err(|e| e.to_string())?;
         let _ = w.set_title(&title);
-        let _ = w.show();
-        let _ = w.set_focus();
+        if quiet {
+            crate::show_quietly(&w);
+        } else {
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
         return Ok(());
     }
-    let win = base(&app, WINDOW, target)
-        .title(title)
-        .inner_size(1100.0, 820.0)
-        .center()
-        .build()
-        .map_err(|e| e.to_string())?;
+    let mut build = base(&app, WINDOW, target).title(title).inner_size(1100.0, 820.0);
+    // A quiet test run: off the screen, never in front (see quiet_windows in main.rs).
+    build = if quiet { build.visible(false).focused(false).skip_taskbar(true) } else { build.center() };
+    let win = build.build().map_err(|e| e.to_string())?;
+    if quiet {
+        crate::show_quietly(&win);
+    }
     // Closing the window with X means the same as Done: keep the sign-in, tell the main window.
     let handle = app.clone();
     win.on_window_event(move |e| {

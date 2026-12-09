@@ -254,7 +254,58 @@ fn quit(app_handle: tauri::AppHandle) {
     app_handle.exit(0);
 }
 
+/// Desktop tests set SITESCAN_TEST_WINDOWS=offscreen. The app's windows then open far off
+/// the screen and never come to the front, so a test run does not take the screen or the
+/// keyboard away from the person working at the computer.
+pub fn quiet_windows() -> bool {
+    std::env::var("SITESCAN_TEST_WINDOWS").is_ok_and(|v| v == "offscreen")
+}
+
+/// Shows a window in a quiet test run: well outside every screen, and without bringing it
+/// to the front. The window is made hidden first; one system call then moves and shows it.
+/// (The usual "show" would bring it to the front, and a place outside the screen that is
+/// asked for when the window is made is not honoured.)
+pub fn show_quietly(win: &tauri::WebviewWindow) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW};
+        if let Ok(hwnd) = win.hwnd() {
+            unsafe {
+                SetWindowPos(hwnd.0 as _, std::ptr::null_mut(), -30000, -30000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = win.set_position(tauri::PhysicalPosition::new(-30000, -30000));
+        let _ = win.show();
+    }
+}
+
+/// Hides a window for sure. A window shown by show_quietly was shown behind the back of
+/// the window library, which then thinks it is still hidden and does nothing when asked to hide it.
+pub fn hide_for_sure(win: &tauri::WebviewWindow) {
+    let _ = win.hide();
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+        if let Ok(hwnd) = win.hwnd() {
+            unsafe {
+                ShowWindow(hwnd.0 as _, SW_HIDE);
+            }
+        }
+    }
+}
+
 fn main() {
+    let mut context = tauri::generate_context!();
+    if quiet_windows() {
+        for w in &mut context.config_mut().app.windows {
+            w.focus = false;
+            w.visible = false;
+            w.skip_taskbar = true;
+        }
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -272,6 +323,11 @@ fn main() {
                 signin_for: Mutex::new(None),
                 signin_lock: tokio::sync::Mutex::new(()),
             });
+            if quiet_windows() {
+                if let Some(main) = app.get_webview_window("main") {
+                    show_quietly(&main);
+                }
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -321,6 +377,6 @@ fn main() {
             signin::signin_use,
             signin::signin_shown
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running Site Accessibility Scanner");
 }

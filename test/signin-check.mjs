@@ -5,8 +5,9 @@
 // through the app's sign-in window, and scans. The sign-in name and password are made
 // up fresh on every run and exist only in this process.
 //
-// THIS CHECK OPENS THE APP ON SCREEN, several times, for a few minutes, and each window
-// comes to the front. Ask the person at the computer before you run it, and run it once.
+// The test copy runs with SITESCAN_TEST_WINDOWS=offscreen: its windows open far off the
+// screen and never come to the front, so the person at the computer is not disturbed.
+// (Never start the desktop app from a test without it.)
 //
 // Build the test copy first:  npx tauri build --debug --no-bundle
 // Then:                       node test/signin-check.mjs
@@ -107,7 +108,8 @@ await serve(SITE_PORT, (req, res) => {
 const temp = mkdtempSync(join(tmpdir(), 'sitescan-signin-'));
 const dataDir = join(temp, 'data');
 const startApp = () => spawn(exe, [], {
-  env: { ...process.env, SITESCAN_DATA_DIR: dataDir, WEBVIEW2_USER_DATA_FOLDER: join(temp, 'webview'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT}` },
+  // Off the screen a browser would slow its pages down to save power: the three switches stop that.
+  env: { ...process.env, SITESCAN_TEST_WINDOWS: 'offscreen', SITESCAN_DATA_DIR: dataDir, WEBVIEW2_USER_DATA_FOLDER: join(temp, 'webview'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT} --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling` },
   windowsHide: true,
   stdio: 'ignore',
 });

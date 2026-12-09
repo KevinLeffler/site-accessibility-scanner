@@ -32,3 +32,6 @@ Commits use the GitHub no-reply email, never a business email.
 - Never use port 8765 (taken on the maintainer's machine). Tests use 8800+.
 - Desktop tests run in their own data folder so they never touch the maintainer's real
   reports or a running scan.
+- Desktop tests start the app with `SITESCAN_TEST_WINDOWS=offscreen` (see `test/signin-check.mjs`):
+  its windows then open off the screen and never come to the front. Never start the app from
+  a test without it: a window that takes the screen locks the maintainer out of their work.
