@@ -278,6 +278,14 @@ const TRACKERS: [RegExp, string][] = [
   [/quantserve\.com/, 'Quantcast'],
 ];
 
+/** Is the page almost empty until its scripts run (scripts are switched off for the check)? */
+function scriptBuilt(settings: ScanSettings): { yes: boolean; text: number; scripts: number } {
+  const text = (document.body?.innerText || '').replace(/\s+/g, ' ').trim().length;
+  const scripts = document.querySelectorAll('script[src], script[type="text/sitescan-disabled"]').length;
+  const yes = !settings.runScripts && text < 250 && scripts >= 3 && (!!document.querySelector('#root:empty, #app:empty, #__next, [data-reactroot], #__nuxt') || text < 80);
+  return { yes, text, scripts };
+}
+
 function customChecks(pageUrl: string, settings: ScanSettings, focusCheck = true): Issue[] {
   const issues: Issue[] = [];
   const doc = document;
@@ -435,10 +443,8 @@ function customChecks(pageUrl: string, settings: ScanSettings, focusCheck = true
   const isType = (o: Record<string, unknown>, t: string) => ([] as unknown[]).concat(o['@type']).some((v) => String(v).toLowerCase() === t);
   const products = flat.filter((o) => isType(o, 'product') && !o.offers);
   if (products.length) add('ai-product-no-offer', [{ selector: 'script[type="application/ld+json"]', html: `<script type="application/ld+json">{"@type":"Product","name":${JSON.stringify(String(products[0].name ?? '').slice(0, 60))}...}`, note: 'Product without offers' }]);
-  const text = (doc.body?.innerText || '').replace(/\s+/g, ' ').trim();
-  const scriptCount = q('script[src], script[type="text/sitescan-disabled"]').length;
-  if (!settings.runScripts && text.length < 250 && scriptCount >= 3 && (doc.querySelector('#root:empty, #app:empty, #__next, [data-reactroot], #__nuxt') || text.length < 80))
-    add('ai-js-only-content', [{ selector: 'body', html: '<body>', note: `Only ${text.length} characters of text in the HTML; ${scriptCount} scripts build the rest` }]);
+  const built = scriptBuilt(settings);
+  if (built.yes) add('ai-js-only-content', [{ selector: 'body', html: '<body>', note: `Only ${built.text} characters of text in the HTML; ${built.scripts} scripts build the rest` }]);
   add('ai-noai-tag', nodes(q('meta[name="robots" i], meta[name="googlebot" i]').filter((m) => /noai|noimageai|nosnippet/i.test(m.getAttribute('content') || ''))));
 
   // --- code standards
@@ -620,6 +626,7 @@ export async function scanDocument(opts: EngineOptions = {}): Promise<PageResult
     links: collectLinks(),
     words: settings.categories.includes('usability') ? collectWords(selectorFor, isVisible) : undefined,
     meta: { description: desc, canonical },
+    needsScripts: scriptBuilt(settings).yes || undefined,
     stats: {
       elements: document.getElementsByTagName('*').length,
       images: document.images.length,

@@ -104,12 +104,24 @@ export interface CrawlCheckpoint {
   occ: Record<string, Occurrence[]>;
   elapsedMs: number;
   savedAt: string;
+  /** The sitemap pages are already in the queue. */
+  sitemapsRead?: boolean;
 }
 
 const NON_PAGE = /\.(pdf|jpe?g|png|gif|webp|svg|avif|ico|bmp|tiff?|zip|rar|7z|gz|tgz|mp4|m4v|mp3|wav|webm|mov|avi|docx?|xlsx?|pptx?|csv|txt|xml|json|js|mjs|css|woff2?|ttf|otf|eot|exe|msi|dmg|apk|rss|atom)$/i;
 const NOISE_PARAMS = /^(utm_[a-z]+|fbclid|gclid|gbraid|wbraid|msclkid|mc_cid|mc_eid|_ga|_gl|ref|ref_|_pos|_sid|_ss|_psq|_v|variant|srsltid|igshid)$/i;
 const LINK_BATCH = 24;
 const CHECKPOINT_EVERY_MS = 90_000;
+/** Most sitemap files read in one scan (a sitemap can point at more sitemaps). */
+const MAX_SITEMAPS = 50;
+const IP_HOST = /^(\d{1,3}(\.\d{1,3}){3}|\[.*\])$/;
+
+/** A site's name without "www.": example.com and www.example.com are the same site. */
+function bareHost(host: string): string {
+  return host.toLowerCase().replace(/^www\./, '');
+}
+
+const decodeXml = (s: string) => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
 
 /** Same page, same address: drops #parts, tracking tags and index.html. */
 export function normalizeUrl(u: string): string {
@@ -159,8 +171,17 @@ export class Crawler {
   private recent: RecentPage[] = [];
   private foundKeys = new Set<string>();
   private cookiesSeen = new Set<string>();
-  private origin: string;
-  private folder: string;
+  /** The site's main address. Follows the start page if it sends visitors somewhere else. */
+  private origin!: string;
+  /** The site's name without "www.", and its port: http, https, www and no-www are one site. */
+  private siteHost!: string;
+  private sitePort!: string;
+  private folder!: string;
+  /** Pages already checked, by final address: two addresses can lead to the same page. */
+  private done = new Set<string>();
+  /** Addresses on the site that sent the scanner to another website (not checked). */
+  private leftSite: string[] = [];
+  private sitemapsRead = false;
 
   constructor(
     private start: string,
@@ -171,11 +192,12 @@ export class Crawler {
     resume?: CrawlCheckpoint,
   ) {
     this.start = normalizeUrl(start);
-    const s = new URL(this.start);
-    this.origin = s.origin;
-    this.folder = s.pathname.replace(/[^/]*$/, '');
+    this.setSite(new URL(this.start));
     if (resume) {
       this.report = unpackReport(resume.report);
+      for (const p of this.report.pages) this.done.add(p.url);
+      // Older resume points have no flag; their queue was built without the sitemap, so leave it be.
+      this.sitemapsRead = resume.sitemapsRead ?? true;
       for (const p of this.report.pages) this.interner.intern(p);
       this.queue = resume.queue;
       this.seen = new Set(resume.seen);
@@ -256,8 +278,52 @@ export class Crawler {
     while (this.paused && !this.stopped) await new Promise<void>((r) => this.resumeWaiters.push(r));
   }
 
+  private setSite(u: URL) {
+    this.origin = u.origin;
+    this.siteHost = bareHost(u.hostname);
+    this.sitePort = u.port;
+    this.folder = u.pathname.replace(/[^/]*$/, '');
+  }
+
+  /**
+   * 'main' = the site itself, however the address is written (http or https, with or
+   * without www). 'sub' = a sub-site such as shop.example.com. null = another website.
+   */
+  private siteOf(u: URL): 'main' | 'sub' | null {
+    if (!/^https?:$/.test(u.protocol)) return null;
+    // A port typed in the address (a test server) has to match.
+    if (u.port !== this.sitePort) return null;
+    const h = bareHost(u.hostname);
+    if (h === this.siteHost) return 'main';
+    if (this.settings.subdomains !== false && !IP_HOST.test(this.siteHost) && h.endsWith('.' + this.siteHost)) return 'sub';
+    return null;
+  }
+
+  /** One address per page: other spellings of the main site (http://, no www) become its real address. */
+  private canon(u: URL): string {
+    if (u.origin === this.origin || this.siteOf(u) !== 'main') return u.href;
+    const main = new URL(this.origin);
+    const x = new URL(u.href);
+    x.protocol = main.protocol;
+    x.host = main.host;
+    return x.href;
+  }
+
+  /** The start address sends visitors somewhere else: that is the site to check. */
+  private moveTo(final: URL) {
+    const from = new URL(this.start);
+    this.seen.delete(this.start);
+    this.setSite(final);
+    this.start = final.href;
+    this.seen.add(this.start);
+    this.report.source.target = this.start;
+    if (bareHost(from.host) !== bareHost(final.host))
+      this.report.notes!.push(`${from.host} sends visitors to ${final.host}, so ${final.host} is the site that was checked.`);
+  }
+
   private inScope(u: URL, depth: number): boolean {
-    if (u.origin !== this.origin) return false;
+    const kind = this.siteOf(u);
+    if (!kind) return false;
     if (NON_PAGE.test(u.pathname)) return false;
     switch (this.scope) {
       case 'page':
@@ -265,7 +331,7 @@ export class Crawler {
       case 'links':
         return depth < 1;
       case 'folder':
-        return u.pathname.startsWith(this.folder);
+        return kind === 'main' && u.pathname.startsWith(this.folder);
       default:
         return true;
     }
@@ -281,7 +347,7 @@ export class Crawler {
     const hrefs = [...doc.querySelectorAll('link[rel~="stylesheet"][href]')].map((l) => { try { return new URL(l.getAttribute('href')!, base).href; } catch { return ''; } }).filter((h) => h && !this.css.has(h));
     for (const href of hrefs.slice(0, 20)) {
       const text = await call<string | null>('fetch_text', { url: href }).catch(() => null);
-      if (text != null && new URL(href).origin === this.origin && this.rawCss.size < 200) this.rawCss.set(href, text);
+      if (text != null && this.siteOf(new URL(href)) && this.rawCss.size < 200) this.rawCss.set(href, text);
       // Make url(...) inside the sheet point at the right place once it sits in the page.
       this.css.set(href, text == null ? null : text.replace(/url\(\s*(['"]?)(?!data:|https?:|\/\/|#)([^'")]+)\1\s*\)/gi, (_m, q, u) => { try { return `url(${q}${new URL(u, href).href}${q})`; } catch { return _m; } }));
       if (this.css.size > 400) this.css.delete(this.css.keys().next().value!);
@@ -299,7 +365,7 @@ export class Crawler {
       if (!href) continue;
       let abs: string;
       try { abs = new URL(href, pageUrl).href; } catch { continue; }
-      if (new URL(abs).origin !== this.origin || this.sheetsChecked.has(abs)) continue;
+      if (!this.siteOf(new URL(abs)) || this.sheetsChecked.has(abs)) continue;
       // Desktop already downloaded it with the page's styles; the browser version fetches it here.
       const text = this.rawCss.get(abs) ?? (isDesktop ? null : await this.getText(abs));
       if (text == null) continue;
@@ -320,10 +386,64 @@ export class Crawler {
     }
   }
 
+  private texts = new Map<string, Promise<string | null>>();
+  /** robots.txt and sitemap files are read by more than one check: download each once. */
+  private getTextOnce(url: string): Promise<string | null> {
+    let p = this.texts.get(url);
+    if (!p) this.texts.set(url, (p = this.getText(url)));
+    return p;
+  }
+
+  /**
+   * Adds the pages listed in the site's sitemap files to the scan. Following links only
+   * finds pages something links to; the sitemap also lists the ones nothing links to.
+   */
+  private async addSitemapPages(): Promise<void> {
+    if (this.sitemapsRead) return;
+    this.sitemapsRead = true;
+    if (this.settings.sitemap === false || (this.scope !== 'site' && this.scope !== 'folder')) return;
+    const robots = await this.getTextOnce(this.origin + '/robots.txt');
+    const files = [...(robots ?? '').matchAll(/^[ \t]*sitemap[ \t]*:[ \t]*(\S+)/gim)].map((m) => m[1]);
+    if (!files.length) files.push(this.origin + '/sitemap.xml');
+    const read = new Set<string>();
+    while (files.length && read.size < MAX_SITEMAPS && !this.stopped) {
+      let file: URL;
+      try {
+        file = new URL(files.shift()!, this.origin);
+      } catch {
+        continue;
+      }
+      // Only this site's own sitemap files.
+      if (read.has(file.href) || !this.siteOf(file)) continue;
+      read.add(file.href);
+      const xml = await this.getTextOnce(file.href);
+      if (!xml || !/<(urlset|sitemapindex)[\s>]/i.test(xml)) continue;
+      const locs = [...xml.matchAll(/<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]\s]+)/gi)].map((m) => decodeXml(m[1]));
+      if (/<sitemapindex[\s>]/i.test(xml)) {
+        files.push(...locs);
+        continue;
+      }
+      for (const loc of locs) {
+        if (this.seen.size >= pageLimit(this.settings)) return;
+        let u: URL;
+        try {
+          u = new URL(normalizeUrl(loc));
+        } catch {
+          continue;
+        }
+        if (!this.inScope(u, 0)) continue;
+        const key = this.canon(u);
+        if (this.seen.has(key)) continue;
+        this.seen.add(key);
+        this.queue.push({ url: key, depth: 1 });
+      }
+    }
+  }
+
   /** robots.txt, llms.txt and sitemap: can AI search and agents find and read the site? */
   private async siteChecks(): Promise<Issue[]> {
     const out: Issue[] = [];
-    const robots = await this.getText(this.origin + '/robots.txt');
+    const robots = await this.getTextOnce(this.origin + '/robots.txt');
     const AI_BOTS = ['GPTBot', 'OAI-SearchBot', 'ChatGPT-User', 'ClaudeBot', 'Claude-SearchBot', 'PerplexityBot', 'Google-Extended', 'Applebot-Extended', 'CCBot', 'Bytespider', 'meta-externalagent'];
     if (robots && /user-agent/i.test(robots)) {
       // Split into groups of User-agent lines followed by rules.
@@ -351,7 +471,7 @@ export class Crawler {
     if (!llms || /<html/i.test(llms.slice(0, 500))) out.push(ruleIssue('ai-no-llms-txt', [{ selector: '/llms.txt', html: '', note: this.origin + '/llms.txt was not found' }]));
     const sitemapListed = !!robots && /^\s*sitemap\s*:/im.test(robots);
     if (!sitemapListed) {
-      const sm = await this.getText(this.origin + '/sitemap.xml');
+      const sm = await this.getTextOnce(this.origin + '/sitemap.xml');
       if (!sm || !/<(urlset|sitemapindex)/i.test(sm)) out.push(ruleIssue('ai-no-sitemap', [{ selector: '/sitemap.xml', html: '', note: 'No /sitemap.xml and no Sitemap: line in robots.txt' }]));
     }
     return out;
@@ -382,13 +502,15 @@ export class Crawler {
       } catch {
         continue;
       }
-      if (l.type === 'a' && this.inScope(parsed, depth)) {
-        if (!this.seen.has(u) && this.seen.size < pageLimit(this.settings)) {
-          this.seen.add(u);
-          this.queue.push({ url: u, depth: depth + 1 });
+      // A frame that shows another page of this site is a page too: nothing else looks inside it.
+      if ((l.type === 'a' || l.type === 'iframe') && this.inScope(parsed, depth)) {
+        const page = this.canon(parsed);
+        if (!this.seen.has(page) && this.seen.size < pageLimit(this.settings)) {
+          this.seen.add(page);
+          this.queue.push({ url: page, depth: depth + 1 });
         }
-        if (this.seen.has(u)) {
-          this.remember(u, pageUrl, l);
+        if (this.seen.has(page)) {
+          this.remember(page, pageUrl, l);
           continue;
         }
       }
@@ -448,7 +570,17 @@ export class Crawler {
     this.phase = 'pages';
     await loadEngineSource().catch(() => {});
     if (isDesktop) await call('set_speed', { perSecond: this.speed }).catch(() => {});
-    const siteIssues = this.report.pages.length === 0 && this.settings.categories.includes('ai') ? this.siteChecks() : Promise.resolve([] as Issue[]);
+    // The site-wide checks and the sitemap wait for the first page, because the first page
+    // can move the whole scan to another address (example.com -> www.example.com).
+    let siteIssues: Promise<Issue[]> | null = null;
+    let firstDone = this.report.pages.length > 0;
+    const startSiteWork = async () => {
+      siteIssues ??= this.settings.categories.includes('ai') ? this.siteChecks().catch(() => [] as Issue[]) : Promise.resolve([] as Issue[]);
+      if (this.sitemapsRead) return;
+      this.status = 'Reading the sitemap...';
+      this.emit();
+      await this.addSitemapPages().catch(() => {});
+    };
     // Download a few pages ahead, but never more at once than the speed limit allows for.
     const prefetch = this.speed >= 3 ? 4 : 2;
     if (isDesktop) void call('keep_awake', { on: true }).catch(() => {});
@@ -461,10 +593,14 @@ export class Crawler {
       this.emit();
     }, 1000);
     try {
+      if (firstDone) await startSiteWork();
       while (!this.stopped && (this.queue.length || inflight.size)) {
         await this.gate();
-        while (inflight.size < prefetch && this.queue.length && this.report.pages.length + inflight.size < pageLimit(this.settings)) {
+        // The first page goes alone: where it ends up decides which site this is.
+        const ahead = firstDone ? prefetch : 1;
+        while (inflight.size < ahead && this.queue.length && this.report.pages.length + inflight.size < pageLimit(this.settings)) {
           const item = this.queue.shift()!;
+          if (this.done.has(item.url)) continue; // reached earlier through another address
           inflight.set(item.url, this.fetchPage(item.url).then((res) => ({ item, res })));
         }
         if (!inflight.size) break;
@@ -473,6 +609,8 @@ export class Crawler {
         await this.gate();
         if (this.stopped) break;
         this.report.linkStatus![item.url] = res.status ? { status: res.status } : { status: 0, note: res.error ?? 'could not connect' };
+        const first = !firstDone;
+        firstDone = true;
         if (!res.html || res.status >= 400) {
           this.linksDone++;
           if (this.report.pages.length === 0 && !this.queue.length && !inflight.size) {
@@ -485,8 +623,20 @@ export class Crawler {
           }
           continue;
         }
-        const finalUrl = normalizeUrl(res.finalUrl || item.url);
-        if (new URL(finalUrl).origin !== this.origin) continue; // redirected off the site
+        const final = new URL(normalizeUrl(res.finalUrl || item.url));
+        // The address typed in sends visitors somewhere else (example.com -> www.example.com,
+        // http -> https, an old name -> the new one). That is the site to check.
+        if (first && final.origin !== this.origin) this.moveTo(final);
+        // "This folder only" means the folder the start page really lives in (/shop -> /shop/).
+        else if (first) this.folder = final.pathname.replace(/[^/]*$/, '');
+        if (first) await startSiteWork();
+        if (!this.siteOf(final)) {
+          this.leftSite.push(item.url); // a page of the site that redirects to another website
+          continue;
+        }
+        const finalUrl = this.canon(final);
+        if (this.done.has(finalUrl)) continue; // two addresses, one page: already checked
+        this.done.add(finalUrl);
         this.current = finalUrl;
         this.status = 'Checking ' + finalUrl;
         this.emit();
@@ -524,6 +674,20 @@ export class Crawler {
     this.phase = 'saving';
     this.status = 'Building the report...';
     this.emit();
+    // A report must never look clean because nothing was checked: say why there are no pages.
+    if (!this.report.pages.length) {
+      const st = this.report.linkStatus![this.start];
+      this.report.pages.push({
+        url: this.start, title: '', scannedAt: new Date().toISOString(), status: st?.status,
+        error: this.stopped ? 'The scan was stopped before the first page was checked.'
+          : st && st.status >= 400 ? `The server answered HTTP ${st.status}.`
+          : st && st.status === 0 ? `Could not load: ${st.note ?? 'no answer'}`
+          : 'No page could be checked at this address.',
+        issues: [], links: [], stats: { elements: 0, images: 0, links: 0, forms: 0 },
+      });
+    }
+    if (this.leftSite.length)
+      this.report.notes!.push(`${this.leftSite.length} address${this.leftSite.length === 1 ? '' : 'es'} on the site send${this.leftSite.length === 1 ? 's' : ''} visitors to another website, so ${this.leftSite.length === 1 ? 'it was' : 'they were'} not checked: ${this.leftSite.slice(0, 3).join(', ')}${this.leftSite.length > 3 ? ' ...' : ''}`);
     if (this.stopped) this.report.notes!.push(`The scan was stopped early after ${this.report.pages.length} pages.`);
     if (this.settings.maxPages > 0 && this.seen.size >= this.settings.maxPages) this.report.notes!.push(`Stopped at the page limit (${this.settings.maxPages} pages). Raise it in Scan options to check more.`);
     if (!isDesktop) this.report.notes!.push('From a browser, links to other sites can only be checked for "does the site answer". The desktop app checks them fully.');
@@ -538,8 +702,9 @@ export class Crawler {
       }
     }
     // Whole-site checks (robots.txt, llms.txt, sitemap) go on the start page.
-    const extra = await siteIssues.catch(() => [] as Issue[]);
-    if (extra.length && this.report.pages[0]) this.report.pages[0].issues.push(...extra);
+    const extra: Issue[] = siteIssues ? await (siteIssues as Promise<Issue[]>) : [];
+    const firstOk = this.report.pages.find((p) => !p.error);
+    if (extra.length && firstOk) firstOk.issues.push(...extra);
     finalizeReport(this.report);
     if (isDesktop) void call('checkpoint_clear').catch(() => {});
     this.phase = 'done';
@@ -563,6 +728,7 @@ export class Crawler {
       occ: Object.fromEntries(this.occ),
       elapsedMs: this.stats.elapsedMs,
       savedAt: new Date().toISOString(),
+      sitemapsRead: this.sitemapsRead,
     };
     await call('checkpoint_save', { json: JSON.stringify(cp) }).catch(() => {});
   }

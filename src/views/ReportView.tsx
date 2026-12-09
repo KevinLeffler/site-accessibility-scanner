@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Category, Report, Severity } from '../shared/types';
 import { CATEGORY_INFO, SEVERITY_INFO, standardText } from '../shared/types';
-import { byLevel, groupProblems, LEVEL_RANK, targetLevel, overallScore, scoreCategories, siteName, type Problem } from '../shared/report';
+import { byLevel, groupProblems, LEVEL_RANK, noPagesReason, targetLevel, overallScore, scoreCategories, siteName, type Problem } from '../shared/report';
 import { toCsv, toMarkdown } from '../shared/markdown';
 import { deleteReport, loadReport, reportFileText } from '../scan/store';
 import { ChangeSincePrevious, LinksTable, PagesTable, previousScan, ProblemRow } from './ReportParts';
@@ -93,6 +93,31 @@ function ReportBody({ report }: { report: Report }) {
     );
 
   const shown = filter(tab === 'review' ? reviews : fixes);
+
+  // Nothing was checked: say so. A score here would read as "the site is fine".
+  if (!okPages.length)
+    return (
+      <>
+        <div className="report-head">
+          <div className="grow">
+            <p className="faint" style={{ margin: 0, fontSize: '0.85rem' }}>Website scan | {fmtDate(report.createdAt)}</p>
+            <h1>{siteName(report)}</h1>
+            <p className="muted" style={{ margin: 0 }}>0 pages scanned</p>
+          </div>
+          <div className="row">
+            {report.source.mode === 'url' && (
+              <button className="btn btn-primary btn-big" type="button" onClick={() => scan.startCheck(report.source.target)} disabled={scan.running}><Icon name="refresh" /> Scan again</button>
+            )}
+          </div>
+        </div>
+        <div className="callout no-pages" role="alert" style={{ borderLeftColor: 'var(--critical)' }}>
+          <p><b>No pages could be checked, so there is no score.</b></p>
+          <p>{noPagesReason(report)}</p>
+          <p className="muted">Address: {report.source.target}. Check the address opens in your browser, then scan again. This is not a clean result: nothing on the site was looked at.</p>
+          {report.notes?.map((n, i) => <p key={i} className="muted">{n}</p>)}
+        </div>
+      </>
+    );
 
   return (
     <>

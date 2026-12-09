@@ -3,7 +3,7 @@
 // Reports are always saved in the light-weight packed form.
 import type { Report, ScanSettings } from '../shared/types';
 import { DEFAULT_SETTINGS } from '../shared/types';
-import { finalizeReport, groupProblems, overallScore, scoreCategories, siteName } from '../shared/report';
+import { finalizeReport, groupProblems, NO_SCORE, overallScore, pagesChecked, scoreCategories, siteName } from '../shared/report';
 import { isPacked, packReport, unpackReport } from '../shared/pack';
 import { call, isDesktop } from '../desktop';
 
@@ -32,7 +32,7 @@ export function summarize(r: Report): ReportSummary {
     mode: r.source.mode,
     createdAt: r.createdAt,
     pages: r.pages.length,
-    score: overallScore(scoreCategories(r, problems)),
+    score: pagesChecked(r) ? overallScore(scoreCategories(r, problems)) : NO_SCORE,
     problems: problems.filter((p) => p.kind === 'violation').length,
   };
 }

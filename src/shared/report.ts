@@ -300,6 +300,19 @@ export function scoreCategories(report: Report, problems: Problem[]): CategorySc
   });
 }
 
+/** Pages that were really checked. With none, there is nothing to score: never show a clean result. */
+export function pagesChecked(report: Report): number {
+  return report.pages.filter((p) => !p.error).length;
+}
+
+/** Why no page could be checked, in plain words. */
+export function noPagesReason(report: Report): string {
+  return report.pages.find((p) => p.error)?.error ?? 'No page could be checked at this address.';
+}
+
+/** The score kept in the list of saved reports when no page could be checked. */
+export const NO_SCORE = -1;
+
 export function overallScore(scores: CategoryScore[]): number {
   const on = scores.filter((s) => s.enabled);
   if (!on.length) return 100;

@@ -101,7 +101,12 @@ function prepareHtml(html: string, pageUrl: string, settings: ScanSettings, id: 
   if (engineSource) boot.textContent = engineSource;
   else boot.src = engineUrl();
   const run = doc.createElement('script');
-  run.textContent = `(function(){var go=function(){window.SiteScanner&&SiteScanner.childRun(${JSON.stringify(id)},${opts})};if(document.readyState==='complete')setTimeout(go,50);else{addEventListener('load',function(){setTimeout(go,50)});setTimeout(go,5000)}})();`;
+  // With the page's own scripts on, wait until the page stops changing (a third of a second
+  // of quiet, three seconds at most): scripts often build the page after it has loaded.
+  const ready = settings.runScripts
+    ? `function(){var t,end=setTimeout(go,3000),fin=function(){mo.disconnect();clearTimeout(end);go()},mo=new MutationObserver(function(){clearTimeout(t);t=setTimeout(fin,300)});mo.observe(document.documentElement,{childList:true,subtree:true,characterData:true});t=setTimeout(fin,300)}`
+    : `function(){setTimeout(go,50)}`;
+  run.textContent = `(function(){var go=function(){window.SiteScanner&&SiteScanner.childRun(${JSON.stringify(id)},${opts})},ready=${ready};if(document.readyState==='complete')ready();else{addEventListener('load',ready);setTimeout(go,5000)}})();`;
   boot.setAttribute('data-sitescan', '');
   run.setAttribute('data-sitescan', '');
   (doc.body ?? doc.documentElement).append(boot, run);
@@ -125,7 +130,18 @@ export async function scanHtml(
 ): Promise<PageResult> {
   const layout = layoutKey(html);
   const keyboard = plan ? plan.take(layout) : settings.keyboard !== 'off';
-  const page = await scanInFrame(html, pageUrl, settings, host, inlineCss, keyboard);
+  let page = await scanInFrame(html, pageUrl, settings, host, inlineCss, keyboard);
+  // A page that is almost empty until its scripts run: look again with the scripts on,
+  // or most of what visitors see would never be checked.
+  if (!page.error && page.needsScripts && !settings.runScripts) {
+    const again = await scanInFrame(html, pageUrl, { ...settings, runScripts: true }, host, inlineCss, keyboard);
+    if (!again.error && again.stats.elements > page.stats.elements) {
+      // Keep the first look's finding that the content only exists after scripts run.
+      again.issues.push(...page.issues.filter((i) => i.rule === 'ai-js-only-content'));
+      page = again;
+    }
+  }
+  delete page.needsScripts;
   page.layout = layout;
   if (page.error) {
     delete page.words;

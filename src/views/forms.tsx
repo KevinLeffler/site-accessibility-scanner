@@ -247,7 +247,9 @@ export function SettingsPanel({ settings, onChange }: { settings: ScanSettings; 
         <h2 id="o-pages">Pages</h2>
         <PageLimitField id="max" value={settings.maxPages} onChange={(v) => set('maxPages', v)} />
         <label className="check"><input type="checkbox" checked={settings.checkLinks} onChange={(e) => set('checkLinks', e.target.checked)} /><span><b>Check every link</b><span>Test every link, image and file address for errors (needed for Broken links).</span></span></label>
-        <label className="check"><input type="checkbox" checked={settings.runScripts} onChange={(e) => set('runScripts', e.target.checked)} /><span><b>Run the page's own scripts</b><span>Turn on for sites whose pages look empty without JavaScript. Scripts run in a locked-down sandbox.</span></span></label>
+        <label className="check"><input type="checkbox" checked={settings.sitemap !== false} onChange={(e) => set('sitemap', e.target.checked)} /><span><b>Read the sitemap</b><span>Also checks the pages listed in the site's sitemap file. This finds pages that no other page links to.</span></span></label>
+        <label className="check"><input type="checkbox" checked={settings.subdomains !== false} onChange={(e) => set('subdomains', e.target.checked)} /><span><b>Include sub-sites</b><span>Also checks addresses such as shop.your-business.com and blog.your-business.com when the scan finds links to them. With or without "www" always counts as the same site.</span></span></label>
+        <label className="check"><input type="checkbox" checked={settings.runScripts} onChange={(e) => set('runScripts', e.target.checked)} /><span><b>Run the page's own scripts</b><span>Turn on for sites that build their pages with JavaScript. A page that is empty without its scripts is checked with them on anyway. Scripts run in a locked-down sandbox.</span></span></label>
       </section>
     </div>
   );

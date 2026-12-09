@@ -32,7 +32,7 @@ export function ReportsView() {
         <div className="report-list">
           {list.map((r) => (
             <div className="report-item" key={r.id}>
-              <div className="sc" style={{ background: 'var(--bg-2)', color: scoreColor(r.score), border: '1px solid var(--line)' }} aria-label={`Score ${r.score}`}>{r.score}</div>
+              <div className="sc" style={{ background: 'var(--bg-2)', color: scoreColor(r.score), border: '1px solid var(--line)' }} aria-label={r.score < 0 ? 'No page could be checked' : `Score ${r.score}`}>{r.score < 0 ? '!' : r.score}</div>
               <div style={{ minWidth: 0 }}>
                 <a className="name" href={'#/report/' + r.id}>{r.site}</a>
                 <div className="muted" style={{ fontSize: '0.86rem' }}>

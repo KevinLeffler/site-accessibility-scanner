@@ -284,7 +284,8 @@ export function ChangeSincePrevious({ report, problems, prevId }: { report: Repo
   useEffect(() => {
     loadReport(prevId).then(setPrev);
   }, [prevId]);
-  if (!prev) return null;
+  // A scan that checked no pages has no score to compare with.
+  if (!prev || !prev.pages.some((p) => !p.error)) return null;
   const before = new Set(groupProblems(prev).filter((p) => p.kind === 'violation').map((p) => p.key));
   const now = new Set(problems.map((p) => p.key));
   const fixed = [...before].filter((k) => !now.has(k)).length;

@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maple Street Bakery: bread and cakes baked every morning</title>
+<meta name="description" content="Maple Street Bakery bakes bread, rolls and cakes every morning. See what is in the oven today and how to order.">
+</head>
+<body>
+<header><nav aria-label="Main">
+<a href="about.html">About the bakery</a>
+<!-- The same site written another way (with www): must be checked once, not skipped. -->
+<a href="http://www.localhost:__PORT__/alias-only.html">Opening hours</a>
+<!-- A sub-site of the bakery. -->
+<a href="http://shop.localhost:__PORT__/">Order online</a>
+<a href="app.html">Today's menu</a>
+<!-- Sends visitors to another website. -->
+<a href="go-away">Our flour mill</a>
+</nav></header>
+<main>
+<h1>Maple Street Bakery</h1>
+<p>Fresh bread, rolls and cakes, baked every morning since 1998.</p>
+<!-- A frame that shows another page of this site. Nothing links to that page. -->
+<iframe src="frame-inner.html" title="This week's specials" width="400" height="200"></iframe>
+</main>
+</body>
+</html>

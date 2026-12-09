@@ -129,6 +129,7 @@ export const CAT_COLOR: Record<Category, string> = {
 };
 
 export function scoreColor(score: number): string {
+  if (score < 0) return 'var(--critical)'; // no page could be checked
   if (score >= 90) return 'var(--good)';
   if (score >= 80) return 'var(--accent)';
   if (score >= 65) return 'var(--moderate)';

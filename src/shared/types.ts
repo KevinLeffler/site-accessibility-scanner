@@ -66,6 +66,8 @@ export interface PageResult {
   words?: { w: string; sel: string; ctx: string }[];
   /** Page facts used for checks across pages. */
   meta?: { description?: string; canonical?: string };
+  /** The page is almost empty until its scripts run. Removed before the report is kept. */
+  needsScripts?: boolean;
   stats: {
     elements: number;
     images: number;
@@ -111,6 +113,12 @@ export interface ScanSettings {
   checkLinks: boolean;
   /** Keyboard test: every page (default), a few pages of each layout, or off. */
   keyboard?: 'layouts' | 'all' | 'off';
+  /** Also check sub-sites of the site (shop.example.com when the site is example.com). On unless false. */
+  subdomains?: boolean;
+  /** Read the site's sitemap files to find pages nothing links to. On unless false. */
+  sitemap?: boolean;
+  /** Also check each page on a phone-size screen (320px wide, the same as 400% zoom). On unless false. */
+  phone?: boolean;
 }
 
 export const DEFAULT_SETTINGS: ScanSettings = {
@@ -123,6 +131,9 @@ export const DEFAULT_SETTINGS: ScanSettings = {
   runScripts: false,
   checkLinks: true,
   keyboard: 'all',
+  subdomains: true,
+  sitemap: true,
+  phone: true,
 };
 
 /** The page limit as a number; "no limit" becomes a number too big to reach. */

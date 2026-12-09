@@ -1,7 +1,7 @@
 // Text for the report email and the chat (Slack / Teams / Discord) message.
 import type { Report } from './types';
 import { SEVERITY_INFO } from './types';
-import { groupProblems, overallScore, scoreCategories, siteName } from './report';
+import { groupProblems, noPagesReason, NO_SCORE, overallScore, scoreCategories, siteName } from './report';
 import { agentPrompt } from './markdown';
 import { DISCLAIMER } from './disclaimer';
 
@@ -32,6 +32,24 @@ export function notifyContent(report: Report, change: Change | null) {
   const site = siteName(report);
   const pages = report.pages.filter((p) => !p.error).length;
   const count = (s: keyof typeof SEVERITY_INFO) => fixes.filter((p) => p.severity === s).reduce((n, p) => n + p.elements.length, 0);
+  // Nothing was checked: the message must not read as a clean result.
+  if (!pages) {
+    const why = noPagesReason(report);
+    const text = `Site Accessibility Scanner: ${site}\nNo pages could be checked, so there is no score.\n${why}\nAddress: ${report.source.target}\nThis is not a clean result: nothing on the site was looked at.`;
+    return {
+      subject: `Accessibility scan: ${site} could not be checked`,
+      text,
+      html: `<!doctype html><html lang="en"><body style="font-family:Segoe UI,Arial,sans-serif;color:#111827;max-width:640px">
+<h1 style="font-size:20px">Accessibility scan: ${esc(site)} could not be checked</h1>
+<p style="font-size:16px"><b style="color:#dc2626">No pages could be checked, so there is no score.</b></p>
+<p>${esc(why)}</p>
+<p>Address: ${esc(report.source.target)}</p>
+<p>This is not a clean result: nothing on the site was looked at. Check the address opens in a browser, then scan again.</p>
+</body></html>`,
+      chat: text,
+      score: NO_SCORE,
+    };
+  }
   const lines = [
     `Site Accessibility Scanner: ${site}`,
     `Score ${score}/100 | ${pages} pages | ${fixes.length} problem types`,
