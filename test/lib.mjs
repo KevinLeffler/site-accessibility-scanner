@@ -53,12 +53,42 @@ export function serveApp(port) {
 }
 
 let browser;
+let desktop;
+
+/** The same scan in the desktop app (start it with WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333). */
+async function scanDesktop(address, settings, timeout) {
+  desktop ??= await chromium.connectOverCDP(process.env.SITESCAN_CDP);
+  const page = desktop.contexts()[0].pages()[0];
+  const errors = [];
+  const onErr = (e) => errors.push(e.message);
+  page.on('pageerror', onErr);
+  try {
+    await page.evaluate((s) => { localStorage.setItem('sitescan.settings', JSON.stringify({ speed: 8, maxPages: 0, ...s })); location.hash = '#/'; }, settings);
+    await page.reload();
+    await page.waitForSelector('.home-hero', { timeout: 20000 });
+    await page.fill('#address', address);
+    await page.click('.toolbar button:has-text("Start check")');
+    await page.waitForFunction(() => location.hash.startsWith('#/report/'), null, { timeout });
+    await page.waitForSelector('.report-head', { timeout: 20000 });
+    const out = await page.evaluate(async () => {
+      const id = location.hash.split('/')[2];
+      const p = JSON.parse(await window.__TAURI_INTERNALS__.invoke('report_load', { id }));
+      const pages = p.pages.map((pg) => ({ ...pg, issues: pg.issues.map(([ri, severity, ns]) => ({ ...p.rules[ri], severity, nodes: ns.map((n) => p.nodes[n]) })) }));
+      return { report: { ...p, pages }, screen: (document.querySelector('main') ?? document.body).innerText.replace(/\s+/g, ' ') };
+    });
+    return { ...out, errors };
+  } finally {
+    page.off('pageerror', onErr);
+  }
+}
 
 /**
  * Runs one scan in a fresh browser profile and returns the saved report (unpacked)
  * plus what the report screen says. `settings` are merged over the app's defaults.
  */
 export async function scan(appPort, address, settings = {}, { timeout = 180000 } = {}) {
+  // SITESCAN_CDP=http://127.0.0.1:9333 drives a running test copy of the desktop app instead.
+  if (process.env.SITESCAN_CDP) return scanDesktop(address, settings, timeout);
   browser ??= await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   // The checks never touch the internet: only this computer's own test servers answer.

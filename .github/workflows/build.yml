@@ -78,14 +78,50 @@ jobs:
 
       - run: npm ci
 
+      # Windows code signing (Azure Artifact Signing), so Windows' Smart App Control
+      # lets the app run. Only when the AZURE_* secrets and variables are set up;
+      # without them the Windows app is built unsigned, as before.
+      - name: Windows signing setup
+        id: winsign
+        if: matrix.name == 'windows'
+        shell: bash
+        env:
+          HAS_SIGNING: ${{ secrets.AZURE_CLIENT_ID != '' && vars.AZURE_SIGNING_ACCOUNT != '' }}
+          ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+        run: |
+          if [ "$HAS_SIGNING" != "true" ]; then echo "No signing set up: building unsigned."; echo "args=" >> "$GITHUB_OUTPUT"; exit 0; fi
+          cargo install artifact-signing-cli --locked
+          tool=$(ls "/c/Program Files (x86)/Windows Kits/10/bin/"*/x64/signtool.exe | sort -V | tail -1)
+          echo "SIGNTOOL_PATH=$(cygpath -w "$tool")" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/sign.json" <<JSON
+          {"bundle":{"windows":{"signCommand":"artifact-signing-cli -e $ENDPOINT -a $ACCOUNT -c $PROFILE -d \"Site Accessibility Scanner\" %1"}}}
+          JSON
+          echo "args=--config $(cygpath -m "$RUNNER_TEMP/sign.json")" >> "$GITHUB_OUTPUT"
+          echo "Signing with account $ACCOUNT, profile $PROFILE."
+
       - name: Build
         shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          AZURE_CLIENT_ID: ${{ matrix.name == 'windows' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ matrix.name == 'windows' && secrets.AZURE_CLIENT_SECRET || '' }}
+          AZURE_TENANT_ID: ${{ matrix.name == 'windows' && secrets.AZURE_TENANT_ID || '' }}
         # The Mac disk image step sometimes fails with "Resource busy" on GitHub's
         # machines. Try once more before giving up.
-        run: npx tauri build ${{ matrix.args }} || { sleep 30; npx tauri build ${{ matrix.args }}; }
+        run: npx tauri build ${{ matrix.args }} ${{ steps.winsign.outputs.args }} || { sleep 30; npx tauri build ${{ matrix.args }} ${{ steps.winsign.outputs.args }}; }
+
+      - name: Check the Windows signature
+        if: matrix.name == 'windows' && steps.winsign.outputs.args != ''
+        shell: pwsh
+        run: |
+          foreach ($f in Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe, src-tauri/target/release/*.exe) {
+            $s = Get-AuthenticodeSignature $f.FullName
+            "$($f.Name): $($s.Status) by $($s.SignerCertificate.Subject)"
+            if ($s.Status -ne 'Valid') { throw "$($f.Name) is not signed" }
+          }
 
       - uses: actions/upload-artifact@v4
         with:
