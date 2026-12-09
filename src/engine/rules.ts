@@ -87,7 +87,7 @@ export const RULES: Record<string, RuleMeta> = {
     category: 'accessibility', severity: 'minor', wcag3Only: true,
     title: 'Lines of text are very long',
     why: 'Very long lines make it easy to lose your place, especially with reading or attention difficulties.',
-    fix: 'Limit paragraph width to about 80 characters (for example max-width: 70ch).',
+    fix: 'Make the text column narrower, about 70 to 80 characters wide, and keep the page balanced: narrow the whole content area and centre it (for example max-width: 75ch and margin-inline: auto on the container that holds the text, headings and images), so they stay lined up. Do not set max-width on paragraphs alone inside a wide area: that leaves a big empty space beside the text.',
   },
   'wcag3-justified-text': {
     category: 'accessibility', severity: 'minor', wcag3Only: true,
