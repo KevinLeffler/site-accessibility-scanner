@@ -32,6 +32,13 @@ export const RULES: Record<string, RuleMeta> = {
     fix: 'Add the matching autocomplete value, e.g. autocomplete="email", "tel", "given-name", "family-name", "street-address", "postal-code".',
     standards: ['WCAG 2.1 AA 1.3.5'], wcagLevel: 'AA',
   },
+  'a11y-icon-contrast': {
+    category: 'accessibility', severity: 'moderate',
+    title: 'Icon does not stand out enough from its background',
+    why: 'Icons such as arrows, menu and search symbols need a contrast of at least 3:1, or people with low vision cannot see them.',
+    fix: 'Darken (or lighten) the icon colour, or its background, until the contrast is at least 3:1.',
+    standards: ['WCAG 2.1 AA 1.4.11'], wcagLevel: 'AA',
+  },
   'a11y-pdf-link': {
     category: 'accessibility', severity: 'minor', kind: 'review',
     title: 'Links to PDF files: the PDFs must be accessible too',
@@ -377,11 +384,29 @@ export const RULES: Record<string, RuleMeta> = {
     why: 'Names, emails and passwords sent this way can be read by anyone on the network.',
     fix: 'Change the form action to an https:// address.',
   },
-  'priv-trackers': {
-    category: 'privacy', severity: 'moderate', kind: 'review',
-    title: 'Third-party tracking scripts found',
-    why: 'Privacy laws (GDPR, CCPA and US state laws) need you to disclose tracking, and some need consent first.',
-    fix: 'List these services in your privacy policy. Where needed, load them only after the visitor agrees (cookie consent).',
+  'priv-no-consent': {
+    category: 'privacy', severity: 'moderate',
+    title: 'Tracking with no cookie consent tool',
+    why: 'The page loads tracking or advertising scripts, but no cookie consent tool was found. Privacy laws in Europe, the UK and a growing number of US states expect visitors to be told about tracking, and some expect a yes before it starts.',
+    fix: 'Add a cookie consent banner (Shopify, WordPress, Squarespace and Wix have built-in or free ones) and set it to hold back tracking until the visitor agrees, or turn on Google Consent Mode. List each tracking service in your privacy policy.',
+  },
+  'priv-no-optout-link': {
+    category: 'privacy', severity: 'minor',
+    title: 'No "Do not sell or share" or privacy choices link',
+    why: 'The page loads advertising trackers. California and several other US states expect a link where visitors can opt out of the sale or sharing of their data.',
+    fix: 'Add a "Do Not Sell or Share My Personal Information" or "Your Privacy Choices" link to the footer. Most consent tools and Shopify’s privacy settings can add it for you.',
+  },
+  'priv-cookies-before-consent': {
+    category: 'privacy', severity: 'moderate',
+    title: 'Tracking cookies set before the visitor agrees',
+    why: 'The server set tracking or analytics cookies on the very first page load, before a visitor could say yes or no. In Europe, the UK and some US states that needs consent first.',
+    fix: 'Set your consent tool or platform privacy settings to hold back these cookies until the visitor agrees.',
+  },
+  'priv-cookie-flags': {
+    category: 'privacy', severity: 'minor',
+    title: 'Cookie missing security settings',
+    why: 'Cookies without "Secure" can be sent over an unencrypted connection, and cookies without "SameSite" can be sent along with requests from other sites.',
+    fix: 'In the server or platform settings, give these cookies the Secure and SameSite=Lax (or Strict) settings. Login and cart cookies should also be HttpOnly.',
   },
   'priv-no-policy-link': {
     category: 'privacy', severity: 'moderate',
@@ -447,6 +472,13 @@ export const RULES: Record<string, RuleMeta> = {
     title: 'Script type is not a valid type',
     why: 'A <script type="..."> must be a MIME type (like application/json), "module", "importmap" or "speculationrules". Anything else is not valid HTML.',
     fix: 'Use a correct type, or leave type out for normal JavaScript.',
+    standards: ['HTML standard'],
+  },
+  'std-script-charset': {
+    category: 'standards', severity: 'minor',
+    title: 'charset on a script that has no src',
+    why: 'HTML only allows charset on a <script> that loads a file (src), and then only as "utf-8". On an inline script, or with any other value, it is invalid and ignored.',
+    fix: 'Remove the charset attribute from the script. Often a plugin or tag manager adds it.',
     standards: ['HTML standard'],
   },
   'std-attr-not-allowed': {
@@ -523,7 +555,7 @@ export const RULES: Record<string, RuleMeta> = {
     fix: 'Use bold or italic for emphasis instead of underline (replace <u> with <strong> or <em>).',
   },
   'use-no-search': {
-    category: 'usability', severity: 'minor', kind: 'review',
+    category: 'usability', severity: 'minor',
     title: 'No search box on the page',
     why: 'Many visitors look for a search box first. Without one, people who cannot find a page in the menu leave.',
     fix: 'Add a site search box to the header (most site builders and WordPress themes have a search block or widget).',
@@ -535,28 +567,28 @@ export const RULES: Record<string, RuleMeta> = {
     fix: 'Consider radio buttons for short lists. Keep the drop-down if space is tight.',
   },
   'use-small-body-text': {
-    category: 'usability', severity: 'minor', kind: 'review',
+    category: 'usability', severity: 'minor',
     title: 'Body text smaller than 16px (12pt)',
     why: 'Paragraph text below 16px is harder to read, especially on phones and for older visitors.',
     fix: 'Set paragraph text to at least 16px (1rem) in the theme or block settings.',
   },
   'use-long-bold': {
-    category: 'usability', severity: 'minor', kind: 'review',
+    category: 'usability', severity: 'minor',
     title: 'Long stretch of bold text',
     why: 'Bold works for a few words. A whole bold sentence is slower to read and the emphasis stops standing out.',
     fix: 'Bold only the key words, or turn the sentence into a short heading or a highlighted note.',
   },
   'use-long-italic': {
-    category: 'usability', severity: 'minor', kind: 'review',
+    category: 'usability', severity: 'minor',
     title: 'Long stretch of italic text',
     why: 'Italic letters are harder to read in long runs, especially for people with dyslexia or low vision.',
     fix: 'Keep italic for a few words. Use normal text for whole sentences.',
   },
   'use-spelling': {
-    category: 'usability', severity: 'minor', kind: 'review',
+    category: 'usability', severity: 'minor',
     title: 'Possible spelling mistakes',
-    why: 'Typos make a business look careless, and misspelled words are harder for screen readers and translation tools. Trade words and names are often flagged too, so check each one.',
-    fix: 'Fix real typos. Ignore correct trade words and names.',
+    why: 'Typos make a business look careless, and misspelled words are harder for screen readers and translation tools. Names and trade words can be flagged too.',
+    fix: 'Fix real typos. Add names and trade words that are right to the site’s word list (Scan options, Spelling), and they will not be flagged again.',
   },
 
   // ---- keyboard test (run on a few pages of each layout)

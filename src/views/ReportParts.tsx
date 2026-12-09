@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Report, Severity } from '../shared/types';
 import { CATEGORY_INFO } from '../shared/types';
-import { effectiveSeverity, groupProblems, overallScore, scoreCategories, siteName, type Problem } from '../shared/report';
+import { groupProblems, overallScore, scoreCategories, siteName, type Problem } from '../shared/report';
 import { toMarkdown } from '../shared/markdown';
 import { listReports, loadReport } from '../scan/store';
 import { dictionaryBlock, parseDictionary } from '../shared/dictionary';
@@ -111,19 +111,7 @@ function SpellingWords({ p, report }: { p: Problem; report: Report }) {
       if (w) (counts.get(w) ?? counts.set(w, new Set()).get(w)!).add(pg.url);
     }
   const words = [...counts.entries()].sort((a, b) => b[1].size - a[1].size || a[0].localeCompare(b[0]));
-  const mine = site ? siteWords(site) : [];
-  const [paste, setPaste] = useState('');
-  const [pasteMsg, setPasteMsg] = useState('');
   if (!site) return null;
-  const addPasted = () => {
-    const got = parseDictionary(paste);
-    if (!got.length) return setPasteMsg('No words found. Put one word on each line.');
-    const had = new Set(mine);
-    const fresh = got.filter((w) => !had.has(w));
-    addSiteWords(site, got);
-    setPaste('');
-    setPasteMsg(`Added ${fresh.length} word${fresh.length === 1 ? '' : 's'}${got.length > fresh.length ? ` (${got.length - fresh.length} already there)` : ''}.`);
-  };
   return (
     <div className="spell-words">
       <h4>Words flagged ({words.length})</h4>
@@ -141,16 +129,46 @@ function SpellingWords({ p, report }: { p: Problem; report: Report }) {
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => addSiteWords(site, words.map(([w]) => w))}>Add all {words.length} words</button>
         </>
       )}
-      <details style={{ marginTop: 12 }}>
-        <summary>Paste in words</summary>
-        <p className="muted">Paste a list from your AI coding agent (or type words), one per line. A block that starts with <code>```site-dictionary</code> works as is.</p>
-        <label htmlFor="dict-paste" className="sr-only">Words to add to the dictionary for {site}</label>
-        <textarea id="dict-paste" rows={6} style={{ width: '100%' }} value={paste} onChange={(e) => { setPaste(e.target.value); setPasteMsg(''); }} placeholder={'bouldering\nbelayer\nquickdraws'} />
-        <div className="row" style={{ marginTop: 6 }}>
-          <button type="button" className="btn btn-sm" onClick={addPasted} disabled={!paste.trim()}>Add these words</button>
-          <span role="status" className="muted">{pasteMsg}</span>
-        </div>
-      </details>
+      <SiteDictionary site={site} />
+    </div>
+  );
+}
+
+/** Paste box and saved word list for one site's spelling dictionary. Used in reports and Scan options. */
+export function SiteDictionary({ site, open }: { site: string; open?: boolean }) {
+  const [, bump] = useState(0);
+  useEffect(() => onSiteWords(() => bump((n) => n + 1)), []);
+  const mine = siteWords(site);
+  const [paste, setPaste] = useState('');
+  const [pasteMsg, setPasteMsg] = useState('');
+  const addPasted = () => {
+    const got = parseDictionary(paste);
+    if (!got.length) return setPasteMsg('No words found. Put one word on each line.');
+    const had = new Set(mine);
+    const fresh = got.filter((w) => !had.has(w));
+    addSiteWords(site, got);
+    setPaste('');
+    setPasteMsg(`Added ${fresh.length} word${fresh.length === 1 ? '' : 's'}${got.length > fresh.length ? ` (${got.length - fresh.length} already there)` : ''}.`);
+  };
+  const box = (
+    <>
+      <p className="muted">Paste a list from your AI coding agent (or type words), one per line. A block that starts with <code>```site-dictionary</code> works as is.</p>
+      <label htmlFor={'dict-paste-' + site} className="sr-only">Words to add to the dictionary for {site}</label>
+      <textarea id={'dict-paste-' + site} rows={6} style={{ width: '100%' }} value={paste} onChange={(e) => { setPaste(e.target.value); setPasteMsg(''); }} placeholder={'bouldering\nbelayer\nquickdraws'} />
+      <div className="row" style={{ marginTop: 6 }}>
+        <button type="button" className="btn btn-sm" onClick={addPasted} disabled={!paste.trim()}>Add these words</button>
+        <span role="status" className="muted">{pasteMsg}</span>
+      </div>
+    </>
+  );
+  return (
+    <>
+      {open ? box : (
+        <details style={{ marginTop: 12 }}>
+          <summary>Paste in words</summary>
+          {box}
+        </details>
+      )}
       {mine.length > 0 && (
         <details style={{ marginTop: 12 }}>
           <summary>Dictionary for {site} ({mine.length} word{mine.length === 1 ? '' : 's'})</summary>
@@ -167,7 +185,7 @@ function SpellingWords({ p, report }: { p: Problem; report: Report }) {
           </ul>
         </details>
       )}
-    </div>
+    </>
   );
 }
 
@@ -194,7 +212,7 @@ export function PagesTable({ report, onPick }: { report: Report; onPick: (url: s
           </thead>
           <tbody>
             {rows.slice(0, limit).map((pg) => {
-              const c = (s: Severity) => pg.issues.filter((i) => i.kind === 'violation' && effectiveSeverity(i, report.settings) === s).reduce((n, i) => n + Math.max(1, i.nodes.length), 0);
+              const c = (s: Severity) => pg.issues.filter((i) => i.kind === 'violation' && i.severity === s).reduce((n, i) => n + Math.max(1, i.nodes.length), 0);
               return (
                 <tr key={pg.url}>
                   <td className="url">

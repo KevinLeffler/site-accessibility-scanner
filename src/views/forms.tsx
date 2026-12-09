@@ -198,9 +198,7 @@ export function SettingsPanel({ settings, onChange }: { settings: ScanSettings; 
                 <button key={l} type="button" aria-pressed={settings.wcagLevel === l} onClick={() => set('wcagLevel', l)}>{l}</button>
               ))}
             </div>
-            <span className="field-help">{wcag3
-              ? 'WCAG 3 mode runs every check, but the fix plan aims for this level. Problems above it are marked optional (Low). AA is the level ADA letters and settlements point to.'
-              : 'AA is the level ADA letters and settlements point to. AAA adds stricter, optional checks (for example 7:1 text contrast, which often means changing brand colours).'}</span>
+            <span className="field-help">Every level (A, AA and AAA) is always checked. The target sets priority: problems above it count as Low, but they stay in the fix plan, because many AAA fixes are free and every fix lowers the error count. AA is the level ADA letters and settlements point to.</span>
           </div>
         )}
         <div className="field">

@@ -10,6 +10,7 @@ import { AXE_HINTS, COMMONLY_CITED } from './axeHints';
 import { wcag3For } from './wcag3';
 import { collectWords, extraChecks, focusRuleMatcher } from './extras';
 import { keyboardChecks } from './keyboard';
+import { judgeContrast } from './contrast';
 import { finalizeReport, groupProblems, makeReport, overallScore, ruleIssue, scoreCategories, TOOL_NAME } from '../shared/report';
 import { agentPrompt, toCsv, toMarkdown } from '../shared/markdown';
 
@@ -99,11 +100,9 @@ function isVisible(el: Element): boolean {
 // ---------------- axe-core ----------------
 
 function axeTags(s: ScanSettings): string[] {
-  const tags = ['wcag2a', 'wcag21a', 'wcag22a'];
-  // The WCAG 3 draft covers everything WCAG 2.2 does at every level, so run it all.
-  const all = s.standard === 'wcag3';
-  if (all || s.wcagLevel !== 'A') tags.push('wcag2aa', 'wcag21aa', 'wcag22aa');
-  if (all || s.wcagLevel === 'AAA') tags.push('wcag2aaa', 'wcag21aaa', 'wcag22aaa');
+  // Every level always runs. The owner's target level only sets priority: problems
+  // above it count as Low, so cheap AAA fixes still show up in the fix plan.
+  const tags = ['wcag2a', 'wcag21a', 'wcag22a', 'wcag2aa', 'wcag21aa', 'wcag22aa', 'wcag2aaa', 'wcag21aaa', 'wcag22aaa'];
   if (s.bestPractices) tags.push('best-practice');
   return tags;
 }
@@ -169,19 +168,92 @@ async function runAxe(settings: ScanSettings): Promise<Issue[]> {
     });
   };
   for (const r of res.violations) convert(r, 'violation');
+  const iconContrast: axe.NodeResult[] = [];
   for (const r of res.incomplete) {
-    // Contrast "needs review" on hundreds of text nodes is mostly noise from
-    // background images; keep it but trim to a few examples.
-    if (r.id === 'color-contrast') r.nodes = r.nodes.slice(0, 8);
+    // Frames from other sites (maps, videos) cannot be checked from here. Whether each
+    // one has a title is checked on its own (frame-title), which is the part the owner controls.
+    if (r.id === 'frame-tested') continue;
+    if (r.id === 'color-contrast' || r.id === 'color-contrast-enhanced') {
+      const level = r.id === 'color-contrast' ? 'AA' : 'AAA';
+      const failed: axe.NodeResult[] = [];
+      const icons: axe.NodeResult[] = [];
+      const unsure: axe.NodeResult[] = [];
+      for (const n of r.nodes) {
+        const el = elementFor(n);
+        const icon = /non-text characters/i.test(n.failureSummary || '');
+        const v = el && judgeContrast(el, level, icon);
+        if (!v) unsure.push(n);
+        else if (!v.pass) (icon ? icons : failed).push({ ...n, failureSummary: v.note });
+      }
+      if (failed.length) convert({ ...r, nodes: failed }, 'violation');
+      if (icons.length) iconContrast.push(...icons);
+      // What is left sits on pictures or gradients: a person has to look. A few examples are enough.
+      if (unsure.length) convert({ ...r, nodes: unsure.slice(0, 8) }, 'review');
+      continue;
+    }
+    if (r.id === 'identical-links-same-purpose') {
+      // Links with the same text that really go to the same place (one phone number
+      // written two ways, a page with and without a trailing slash) are fine.
+      r.nodes = r.nodes.filter((n) => {
+        const el = elementFor(n);
+        return !el || !sameDestination(el);
+      });
+      if (!r.nodes.length) continue;
+    }
     convert(r, 'review');
   }
+  if (iconContrast.length)
+    out.push(ruleIssue('a11y-icon-contrast', iconContrast.slice(0, MAX_NODES).map((n) => ({
+      selector: n.target.map(String).join(' >>> '),
+      html: n.html.length > 260 ? n.html.slice(0, 260) + '...' : n.html,
+      note: n.failureSummary,
+    }))));
   return out;
+}
+
+function elementFor(n: axe.NodeResult): Element | null {
+  const t = n.target;
+  if (t.length !== 1 || typeof t[0] !== 'string') return null; // inside a shadow root or frame
+  try {
+    return document.querySelector(t[0]);
+  } catch {
+    return null;
+  }
+}
+
+/** Where a link really goes, so the same place written two ways compares equal. */
+function destination(a: Element): string {
+  const href = (a.getAttribute('href') || '').trim();
+  if (/^tel:/i.test(href)) {
+    const d = href.replace(/\D/g, '');
+    return 'tel:' + (d.length === 11 && d.startsWith('1') ? d.slice(1) : d);
+  }
+  if (/^mailto:/i.test(href)) return href.toLowerCase().split('?')[0];
+  try {
+    const u = new URL(href, document.baseURI);
+    return (u.host.replace(/^www\./, '') + u.pathname.replace(/\/+$/, '') + u.search).toLowerCase();
+  } catch {
+    return href;
+  }
+}
+
+function sameDestination(el: Element): boolean {
+  const name = (el.textContent || '').trim().toLowerCase();
+  const twins = [...document.querySelectorAll('a[href]')].filter((a) => (a.textContent || '').trim().toLowerCase() === name);
+  return new Set(twins.map(destination)).size <= 1;
 }
 
 // ---------------- Site Accessibility Scanner's own checks ----------------
 
 const DEPRECATED = ['font', 'center', 'marquee', 'blink', 'big', 'strike', 'tt', 'frame', 'frameset', 'acronym', 'applet', 'basefont', 'dir', 'isindex', 'nobr', 'spacer'];
 const GENERIC_LINK = new Set(['click here', 'here', 'click', 'read more', 'more', 'learn more', 'link', 'this link', 'more info', 'more information', 'details', 'continue', 'go', 'info', 'this', 'see more', 'click here.', 'read more...', 'more...']);
+// Cookie consent tools (consent management platforms), by script address or page code.
+const CONSENT_TOOLS = /cookielaw\.org|onetrust|optanon|cookiebot|cookieyes|cdn-cookieyes|osano\.com|termly\.io|iubenda|complianz|cmplz|trustarc|usercentrics|privacy-center\.org|didomi|consensu\.org|quantcast\.com\/choice|cmp\.quantcast|klaro|cookie-script\.com|cookie-law-info|cookie-notice|cookieconsent|borlabs|moove_gdpr|gdpr-cookie|cookiefirst|axeptio|tarteaucitron|civic(uk)?cookiecontrol|consentmanager\.net|shopify\.customerprivacy|customerPrivacy|consent-tracking-api|privacy-banner|__tcfapi|cookie-?banner|cookie-?consent/i;
+// Google Consent Mode: tracking waits for the visitor's choice.
+const CONSENT_MODE = /gtag\(\s*['"]consent['"]\s*,\s*['"]default['"]/;
+const AD_TRACKERS = new Set(['Google Ads', 'Meta (Facebook) Pixel', 'Microsoft Ads', 'X (Twitter) Ads', 'LinkedIn Insight', 'TikTok Pixel', 'Pinterest Tag']);
+const OPT_OUT_LINK = /do not sell|do not share|don.t sell|privacy choices|opt[\s-]?out|cookie (settings|preferences)|manage (cookies|consent)/i;
+
 const TRACKERS: [RegExp, string][] = [
   [/google-analytics\.com|googletagmanager\.com\/gtag|gtag\/js/, 'Google Analytics'],
   [/googletagmanager\.com\/gtm/, 'Google Tag Manager'],
@@ -251,8 +323,7 @@ function customChecks(pageUrl: string, settings: ScanSettings, focusCheck = true
     'a11y-pdf-link',
     nodes(links.filter((a) => /\.pdf($|[?#])/i.test(a.getAttribute('href') || '')), (a) => (a as HTMLAnchorElement).href),
   );
-  if (settings.wcagLevel === 'AAA' || settings.standard === 'wcag3')
-    add(
+  add(
       'a11y-new-window-unwarned',
       nodes(
         links.filter((a) => a.target === '_blank' &&
@@ -435,8 +506,16 @@ function customChecks(pageUrl: string, settings: ScanSettings, focusCheck = true
     if (hit) found.set(name, hit);
     else if (re.test(inline)) found.set(name, '(inline script)');
   }
-  if (found.size)
-    add('priv-trackers', [...found].map(([name, src]) => ({ selector: src === '(inline script)' ? 'script' : `script[src*="${(resolve(src, base)?.host ?? src).slice(0, 40)}"]`, html: src.slice(0, 200), note: name })));
+  if (found.size) {
+    const allSrcs = q<HTMLScriptElement>('script[src], link[href]').map((s) => s.getAttribute('src') || s.getAttribute('href') || '').join(' ');
+    const markup = q('[id], [class]').slice(0, 3000).map((e) => e.id + ' ' + (e.getAttribute('class') || '')).join(' ');
+    const consentTool = CONSENT_TOOLS.test(allSrcs) || CONSENT_TOOLS.test(inline) || CONSENT_TOOLS.test(markup);
+    const trackerNodes = [...found].map(([name, src]) => ({ selector: src === '(inline script)' ? 'script' : `script[src*="${(resolve(src, base)?.host ?? src).slice(0, 40)}"]`, html: src.slice(0, 200), note: name }));
+    if (!consentTool && !CONSENT_MODE.test(inline)) add('priv-no-consent', trackerNodes);
+    const ads = [...found.keys()].filter((n) => AD_TRACKERS.has(n));
+    if (ads.length && !links.some((a) => OPT_OUT_LINK.test((a.textContent || '') + ' ' + (a.getAttribute('aria-label') || ''))) && !q('button').some((b) => OPT_OUT_LINK.test(b.textContent || '')))
+      add('priv-no-optout-link', [{ selector: 'footer', html: '<footer>', note: 'Advertising trackers: ' + ads.join(', ') }]);
+  }
   const collects = found.size > 0 || q('form input:not([type=hidden]):not([type=search]):not([type=submit])').length > 0;
   const policy = links.some((a) => /privacy|datenschutz|confidentialit/i.test((a.textContent || '') + ' ' + a.getAttribute('href')));
   if (collects && !policy) add('priv-no-policy-link', [{ selector: 'body', html: '<body>', note: 'No link with "privacy" in its text or address' }]);
@@ -449,7 +528,6 @@ function customChecks(pageUrl: string, settings: ScanSettings, focusCheck = true
   return issues.filter(
     (i) =>
       settings.categories.includes(i.category) &&
-      (i.wcagLevel !== 'AAA' || settings.wcagLevel === 'AAA' || wcag3) &&
       (!RULES[i.rule]?.wcag3Only || wcag3),
   );
 }

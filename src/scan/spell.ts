@@ -29,6 +29,27 @@ function load(): Promise<Checker | null> {
   return checker;
 }
 
+// Word endings the dictionary does not always list ("bouldering", "responders").
+const ENDINGS = ['ings', 'ing', 'ers', 'er', 'ed', 'es', 's', 'ly', 'ness', 'able', 'ment', 'ments'];
+
+/**
+ * True when the word is a known word plus a normal ending, for example
+ * boulder + ing, respond + er + s, hike + ers. Misspellings still fail,
+ * because their stem is not a word either.
+ */
+function knownStem(w: string, known: (x: string) => boolean, depth = 0): boolean {
+  if (depth > 1 || w.length < 6) return false;
+  for (const end of ENDINGS) {
+    if (!w.endsWith(end) || w.length - end.length < 3) continue;
+    const stem = w.slice(0, -end.length);
+    const tries = [stem, stem + 'e'];
+    if (/([b-df-hj-np-tv-z])\1$/.test(stem)) tries.push(stem.slice(0, -1)); // running -> run
+    if (stem.endsWith('i')) tries.push(stem.slice(0, -1) + 'y'); // supplies -> supply
+    for (const t of tries) if (known(t) || knownStem(t, known, depth + 1)) return true;
+  }
+  return false;
+}
+
 /** Adds a "possible spelling mistakes" problem to the page and drops the word list. */
 export async function spellCheck(page: PageResult): Promise<void> {
   const words = page.words;
@@ -37,7 +58,8 @@ export async function spellCheck(page: PageResult): Promise<void> {
   const s = await load();
   if (!s) return;
   const ok = new Set(siteWords(siteKey(page.url)));
-  const bad = words.filter(({ w }) => !ok.has(w) && !s.correct(w) && !s.correct(w[0].toUpperCase() + w.slice(1)));
+  const known = (x: string) => s.correct(x) || s.correct(x[0].toUpperCase() + x.slice(1));
+  const bad = words.filter(({ w }) => !ok.has(w) && !known(w) && !knownStem(w, known));
   if (!bad.length) return;
   const issue: Issue = ruleIssue(
     'use-spelling',

@@ -20,6 +20,8 @@ export interface FetchResult {
   html?: string | null;
   bytes: number;
   error?: string | null;
+  /** Cookies the server set, without values: "name|secure|httponly|samesite=lax|persistent". */
+  cookies?: string[];
 }
 
 export interface LinkStatusRow {

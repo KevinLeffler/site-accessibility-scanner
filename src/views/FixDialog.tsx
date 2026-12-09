@@ -67,7 +67,7 @@ export function FixDialog({ report, onClose }: { report: Report; onClose: () => 
                       {(['critical', 'serious', 'moderate', 'minor'] as Severity[]).map((s) => <option key={s} value={s}>{SEVERITY_INFO[s].label}{s === 'minor' ? ' (everything)' : ''}</option>)}
                     </select>
                   </label>
-                  <label className="check"><input type="checkbox" checked={review} onChange={(e) => setReview(e.target.checked)} /><span><b>Include "needs a human check"</b></span></label>
+                  <label className="check"><input type="checkbox" checked={review} onChange={(e) => setReview(e.target.checked)} /><span><b>Include "needs manual review"</b></span></label>
                 </div>
               </div>
             </details>

@@ -2,7 +2,7 @@ import { DISCLAIMER } from './disclaimer';
 import { DICT_FENCE, dictionaryBlock, siteKey, spellWord } from './dictionary';
 import type { Category, Report, Severity } from './types';
 import { CATEGORY_INFO, SEVERITY_INFO, standardText } from './types';
-import { effectiveSeverity, groupProblems, LEVEL_RANK, overallScore, scoreCategories, siteName, targetLevel as targetOf } from './report';
+import { byLevel, groupProblems, LEVEL_RANK, overallScore, scoreCategories, siteName, targetLevel as targetOf } from './report';
 
 const targetLevel = (r: Report) => targetOf(r.settings);
 
@@ -16,8 +16,8 @@ export interface FixPlanOptions {
 
 /** How one problem relates to the owner's target, for the agent. */
 function levelNote(level: 'A' | 'AA' | 'AAA' | undefined, category: Category, target: 'A' | 'AA' | 'AAA'): string {
-  if (!level) return category === 'accessibility' ? 'Best practice (not a WCAG requirement): optional. Fixes visitors cannot see are fine; ask before anything visible' : 'Not a WCAG requirement';
-  if (LEVEL_RANK[level] > LEVEL_RANK[target]) return `WCAG ${level}: above the owner's target (${target}), optional. Do not change anything for it without the owner's yes`;
+  if (!level) return category === 'accessibility' ? 'Best practice (not a WCAG requirement). Fix it if visitors cannot see the change; otherwise propose it under "Best practice"' : 'Not a WCAG requirement (general website fix)';
+  if (LEVEL_RANK[level] > LEVEL_RANK[target]) return `WCAG ${level}: beyond the owner's target (${target}). Still in scope: fix it if visitors cannot see the change; otherwise propose it under "Level ${level}" and wait`;
   return `WCAG ${level}: part of the owner's target (${target})`;
 }
 
@@ -28,10 +28,11 @@ export const FIX_PLAN_FILE = 'ACCESSIBILITY-FIXES.md';
 export function agentPrompt(report: Report): string {
   return [
     `Read ${FIX_PLAN_FILE} in this project. It is an automated scan of ${siteName(report)} for accessibility (${standardText(report.settings)} / ADA) and general website problems.`,
-    'Fix the issues in the order listed, starting with "Critical" and "High".',
     'For each issue, find the template, component or source file that produces the HTML shown (the pages may be built from shared layouts, so fix the shared source once instead of the generated output).',
-    `My target is WCAG level ${targetLevel(report)}. Each issue in the file says its WCAG level (A, AA, AAA or best practice). A is the minimum, AA is the usual legal target (ADA settlements and US rules use WCAG 2.1 AA), AAA is extra and optional. Do not fix anything above my target unless I say yes. Best practices are optional: fine to fix if visitors cannot see the change.`,
-    'Ask me before making any change a visitor could see (colours, sizes, spacing, layout, wording, images, new or removed content). First give me one list of the visible changes you want to make, grouped by WCAG level, each with the old and new value (for example "link colour #8a8a8a -> #6b6b6b, AA contrast, 4.5:1 needed") and where it appears. Then stop and wait for my answer. Changes visitors cannot see (labels, alt text, ARIA, page language, code fixes) you can make without asking.',
+    `Each issue says its WCAG level: A (the minimum), AA (the usual legal target: ADA settlements and US rules use WCAG 2.1 AA), AAA (extra) or best practice. My main target is level ${targetLevel(report)}, but the whole list is in scope: every problem fixed lowers the error count.`,
+    'Work in two passes. Pass 1: make every fix a visitor cannot see, at every level, without asking (labels, alt text, ARIA, page language, link and code fixes). Work from "Critical" down.',
+    'Pass 2: anything a visitor could see (colours, sizes, spacing, layout, wording, images, new or removed content) needs my yes first. Give me ONE list of the visible changes you propose, grouped under the headings "Level A", "Level AA", "Level AAA" and "Best practice". For each: what changes, old value -> new value, why, and where (for example "link colour #8a8a8a -> #6b6b6b: AA contrast needs 4.5:1, now 3.2:1, site footer"). Say which groups my target needs and which are optional. Then stop and wait. I will tell you which groups or items to do.',
+    'Prefer the smallest visible change that meets each level.',
     'Do not delete content to make an error go away.',
     'When done, give me a short list of what you changed, and anything you could not fix or that needs my decision (alt text wording, PDFs, captions).',
   ].join('\n');
@@ -65,11 +66,13 @@ export function toMarkdown(report: Report, opts: FixPlanOptions = {}): string {
   L.push(`1. Work top to bottom. Issues are sorted by priority: **Critical**, **High**, **Medium**, **Low**. The owner's target is **WCAG level ${target}** (see **WCAG levels** below): each issue says its level.`);
   L.push('2. Each issue lists distinct elements: a CSS selector, an HTML snippet and the pages it is on. Use them to find the template, component or file that produces that HTML. Many sites build pages from shared layouts (header, footer, product card): fix the shared source once.');
   L.push('3. Fix the cause, not the symptom. Do not hide elements, delete content or add `aria-hidden` just to silence a check.');
-  L.push('4. **Ask the owner before any change a visitor could see** (colours, font sizes, spacing, layout, wording, images, adding or removing content). Before you change anything visible, give the owner ONE list of every visible change you propose, grouped by WCAG level (A, AA, AAA, best practice), each with the old value, the new value, the reason (for example "link colour #8a8a8a -> #6b6b6b: AA contrast needs 4.5:1, now 3.2:1") and where it appears. Then stop and wait. Make only the changes the owner approves. Changes visitors cannot see (form labels, alt text, ARIA, page language, code and link fixes) can be made without asking. Prefer the smallest change that meets the target level, not a higher one.');
+  L.push('4. **Every level is in scope**, including AAA and best practices: each fix lowers the error count. Work in two passes:');
+  L.push('   - **Pass 1, no need to ask:** make every fix a visitor cannot see, at every level (form labels, alt text, ARIA, page language, link and code fixes).');
+  L.push('   - **Pass 2, ask first:** for anything a visitor could see (colours, font sizes, spacing, layout, wording, images, adding or removing content), give the owner ONE list of proposed changes grouped under the headings **Level A**, **Level AA**, **Level AAA** and **Best practice**. For each: what changes, the old value, the new value, why, and where (for example "link colour #8a8a8a -> #6b6b6b: AA contrast needs 4.5:1, now 3.2:1, site footer"). Say which groups the target level needs and which are optional. Then stop and wait, and make only what the owner approves. Prefer the smallest visible change that meets each level.');
   L.push('5. For alt text, describe what the image shows or does. If an image is only decoration, use `alt=""`. If you cannot tell what an image shows, write a TODO and list it for the owner.');
-  L.push('6. Items under **Needs a human check** cannot be confirmed by a tool. Make a sensible fix where possible and list the rest for the owner.');
+  L.push('6. Items under **Needs manual review** cannot be confirmed by a tool. Make a sensible fix where possible and list the rest for the owner.');
   L.push('7. When finished, summarise what you changed and what is left. The owner will re-scan to confirm.');
-  if (reviews.some((p) => p.rule === 'use-spelling')) L.push('8. Spelling: see the **Spelling** section near the end. Typo fixes change what visitors read, so list the real typos and ask the owner before fixing them; hand correct words back to the owner in the dictionary block it describes.');
+  if (problems.some((p) => p.rule === 'use-spelling')) L.push('8. Spelling: see the **Spelling** section near the end. Typo fixes change what visitors read, so list the real typos and ask the owner before fixing them; hand correct words back to the owner in the dictionary block it describes.');
   L.push('');
   L.push('## WCAG levels');
   L.push('');
@@ -80,11 +83,11 @@ export function toMarkdown(report: Report, opts: FixPlanOptions = {}): string {
   L.push('- **AAA**: extra. The W3C says AAA is not a requirement for whole sites, because some of it cannot be met for all content. Example: normal text needs 7:1 contrast, which often means changing brand colours.');
   L.push('- **Best practice**: good to do, not part of WCAG.');
   L.push('');
-  L.push(`**The owner's target for this site is level ${target}.**${target === 'AAA' ? ' The owner chose AAA, so AAA items are in scope, but still ask before each visible change, and say which changes are AAA only.' : ` Fix level A and ${target === 'AA' ? 'AA ' : ''}items. Items marked AAA are optional: list them for the owner and do not change anything for them without a yes. Best practices are optional too: fix them if visitors cannot see the change, and ask before anything visible.`}`);
+  L.push(`**The owner's main target for this site is level ${target}.** Problems above it are listed as Low priority, but they are still in scope: many AAA and best-practice fixes cost nothing and visitors never see them (for example link purpose, page structure, labels), and every fix lowers the error count that demand letters point to. Fix those freely. Visible changes at any level wait for the owner's yes (instruction 4).`);
   L.push('');
   L.push('## Summary');
   L.push('');
-  L.push('| Area | Score | Critical | High | Medium | Low | Needs a check |');
+  L.push('| Area | Score | Critical | High | Medium | Low | Manual review |');
   L.push('|---|---|---|---|---|---|---|');
   for (const s of scores.filter((x) => x.enabled && cats.has(x.category))) {
     L.push(`| ${s.label} | ${s.score} (${s.grade}) | ${s.counts.critical} | ${s.counts.serious} | ${s.counts.moderate} | ${s.counts.minor} | ${s.review} |`);
@@ -101,12 +104,20 @@ export function toMarkdown(report: Report, opts: FixPlanOptions = {}): string {
   } else {
     L.push(`## Issues to fix (${fixes.length})`);
     L.push('');
-    fixes.forEach((p, i) => {
-      L.push(...problemBlock(p, i + 1, maxExamples));
-    });
+    L.push('Grouped by WCAG level. Inside each group, highest priority first. A level-AAA problem can still be High priority: the level says how strict the rule is, the priority says how much it hurts visitors.');
+    L.push('');
+    let n = 0;
+    for (const g of byLevel(fixes)) {
+      const mine = (g.id === 'A' || g.id === 'AA' || g.id === 'AAA') && LEVEL_RANK[g.id] <= LEVEL_RANK[target];
+      L.push(`### ${g.title} (${g.items.length})${mine ? ": part of the owner's target" : ''}`);
+      L.push('');
+      L.push(g.blurb);
+      L.push('');
+      for (const p of g.items) L.push(...problemBlock(p, ++n, maxExamples));
+    }
   }
   if (reviews.length) {
-    L.push(`## Needs a human check (${reviews.length})`);
+    L.push(`## Needs manual review (${reviews.length})`);
     L.push('');
     L.push('A tool cannot decide these on its own. Look at each one; fix it if it is a real problem.');
     L.push('');
@@ -114,7 +125,7 @@ export function toMarkdown(report: Report, opts: FixPlanOptions = {}): string {
       L.push(...problemBlock(p, fixes.length + i + 1, Math.min(maxExamples, 5)));
     });
   }
-  const spell = reviews.find((p) => p.rule === 'use-spelling');
+  const spell = problems.find((p) => p.rule === 'use-spelling');
   if (spell) L.push(...spellingSection(spell));
   if (failed.length) {
     L.push('## Pages that could not be scanned');
@@ -164,7 +175,7 @@ export function toMarkdown(report: Report, opts: FixPlanOptions = {}): string {
     S.push(dictionaryBlock(site, ['firstword', 'secondword']));
     S.push('````');
     S.push('');
-    S.push(`   The owner pastes that block into the scanner (report, Needs a human check, Possible spelling mistakes, "Paste in words"). The fence name must be \`${DICT_FENCE}\`. Leave out any word you fixed.`);
+    S.push(`   The owner pastes that block into the scanner (Scan options, "Spelling: words that are right"). The fence name must be \`${DICT_FENCE}\`. Leave out any word you fixed.`);
     S.push('');
     S.push('| Word | Pages | Example page | Suggestions |');
     S.push('|---|---|---|---|');
@@ -182,7 +193,7 @@ export function toMarkdown(report: Report, opts: FixPlanOptions = {}): string {
     const B: string[] = [];
     const sev = SEVERITY_INFO[p.severity].label;
     const tags = [CATEGORY_INFO[p.category].label, ...p.standards].filter(Boolean).join(' | ');
-    B.push(`### ${n}. [${sev}]${p.wcagLevel ? ` [WCAG ${p.wcagLevel}]` : ''} ${p.title}`);
+    B.push(`#### ${n}. [${sev}]${p.wcagLevel ? ` [WCAG ${p.wcagLevel}]` : ''} ${p.title}`);
     B.push('');
     B.push(`- **Rule:** \`${p.rule}\` (${p.source})${p.commonlyCited ? ' | often cited in ADA demand letters' : ''}`);
     B.push(`- **Area / standard:** ${tags}`);
@@ -227,6 +238,6 @@ export function toCsv(report: Report): string {
   for (const page of report.pages)
     for (const i of page.issues)
       for (const n of i.nodes.length ? i.nodes : [{ selector: '', html: '', note: '' }])
-        rows.push([SEVERITY_INFO[effectiveSeverity(i, report.settings)].label, i.kind, CATEGORY_INFO[i.category].label, i.rule, i.title, i.standards.join('; '), page.url, n.selector, n.html, n.note ?? '']);
+        rows.push([SEVERITY_INFO[i.severity].label, i.kind, CATEGORY_INFO[i.category].label, i.rule, i.title, i.standards.join('; '), page.url, n.selector, n.html, n.note ?? '']);
   return rows.map((r) => r.map((c) => '"' + String(c).replace(/"/g, '""').replace(/\r?\n/g, ' ') + '"').join(',')).join('\r\n');
 }

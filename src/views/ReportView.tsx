@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Category, Report, Severity } from '../shared/types';
 import { CATEGORY_INFO, SEVERITY_INFO, standardText } from '../shared/types';
-import { groupProblems, overallScore, scoreCategories, siteName, type Problem } from '../shared/report';
+import { byLevel, groupProblems, LEVEL_RANK, targetLevel, overallScore, scoreCategories, siteName, type Problem } from '../shared/report';
 import { toCsv, toMarkdown } from '../shared/markdown';
 import { deleteReport, loadReport, reportFileText } from '../scan/store';
 import { ChangeSincePrevious, LinksTable, PagesTable, previousScan, ProblemRow } from './ReportParts';
@@ -73,7 +73,7 @@ function ReportBody({ report }: { report: Report }) {
   const fixes = problems.filter((p) => p.kind === 'violation');
   const reviews = problems.filter((p) => p.kind === 'review');
   const count = (s: Severity) => fixes.filter((p) => p.severity === s).reduce((n, p) => n + p.elements.length, 0);
-  const legal = fixes.filter((p) => p.category === 'accessibility' && (p.wcagLevel === 'A' || p.wcagLevel === 'AA'));
+  const legal = fixes.filter((p) => p.wcagLevel === 'A' || p.wcagLevel === 'AA');
   const okPages = report.pages.filter((p) => !p.error);
   const brokenLinks = Object.entries(report.linkStatus ?? {}).filter(([, s]) => s.status >= 400 || s.status === 0);
   const [prev, setPrev] = useState<string | null>(null);
@@ -87,7 +87,7 @@ function ReportBody({ report }: { report: Report }) {
       (p) =>
         (!cat || p.category === cat) &&
         (!sev || p.severity === sev) &&
-        (!legalOnly || (p.category === 'accessibility' && (p.wcagLevel === 'A' || p.wcagLevel === 'AA'))) &&
+        (!legalOnly || p.wcagLevel === 'A' || p.wcagLevel === 'AA') &&
         (!pageFilter || p.pages.some((x) => x.url === pageFilter)) &&
         (!query || (p.title + ' ' + p.rule + ' ' + p.standards.join(' ')).toLowerCase().includes(query.toLowerCase())),
     );
@@ -126,7 +126,7 @@ function ReportBody({ report }: { report: Report }) {
             <div className="kpi"><div className="n" style={{ color: 'var(--critical)' }}>{count('critical')}</div><div className="l">Critical</div></div>
             <div className="kpi"><div className="n" style={{ color: 'var(--serious)' }}>{count('serious')}</div><div className="l">High priority</div></div>
             <div className="kpi"><div className="n" style={{ color: '#ffb4c0' }}>{legal.length}</div><div className="l">WCAG A/AA failure types (legal risk)</div></div>
-            <div className="kpi"><div className="n" style={{ color: 'var(--review)' }}>{reviews.length}</div><div className="l">Need a human check</div></div>
+            <div className="kpi"><div className="n" style={{ color: 'var(--review)' }}>{reviews.length}</div><div className="l">Need manual review</div></div>
           </div>
           <div className="cat-cards" role="group" aria-label="Filter by area">
             {scores.map((s) => {
@@ -170,7 +170,7 @@ function ReportBody({ report }: { report: Report }) {
       <div className="tabs" role="tablist" aria-label="Report sections">
         {([
           ['problems', 'Problems to fix', fixes.length],
-          ['review', 'Needs a human check', reviews.length],
+          ['review', 'Needs manual review', reviews.length],
           ['pages', 'Pages', report.pages.length],
           ['links', 'Broken links', brokenLinks.length],
         ] as [Tab, string, number][]).map(([t, label, n]) => (
@@ -198,12 +198,21 @@ function ReportBody({ report }: { report: Report }) {
           {shown.length === 0 ? (
             <div className="empty">
               <div className="big" aria-hidden="true"><Icon name="check" size={40} /></div>
-              <p>{(tab === 'review' ? reviews : fixes).length ? 'Nothing matches these filters.' : tab === 'review' ? 'Nothing needs a human check.' : 'No problems found in the areas checked.'}</p>
+              <p>{(tab === 'review' ? reviews : fixes).length ? 'Nothing matches these filters.' : tab === 'review' ? 'Nothing needs manual review.' : 'No problems found in the areas checked.'}</p>
             </div>
           ) : (
-            <div className="problems">
-              {shown.map((p) => <ProblemRow key={p.key} p={p} report={report} />)}
-            </div>
+            byLevel(shown).map((g) => (
+              <section key={g.id} className="level-group" aria-labelledby={'lvl-' + g.id}>
+                <div className="level-head">
+                  <h2 id={'lvl-' + g.id}>{g.title} <span className="count">{g.items.length}</span></h2>
+                  {(g.id === 'A' || g.id === 'AA' || g.id === 'AAA') && LEVEL_RANK[g.id] <= LEVEL_RANK[targetLevel(report.settings)] && <span className="level-target">Your target</span>}
+                  <span className="faint level-blurb">{g.blurb}</span>
+                </div>
+                <div className="problems">
+                  {g.items.map((p) => <ProblemRow key={p.key} p={p} report={report} />)}
+                </div>
+              </section>
+            ))
           )}
         </>
       )}

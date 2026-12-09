@@ -17,8 +17,8 @@ for (const standard of ['wcag22', 'wcag3']) {
   const rows = await p.$$eval('.problem-head', (els) => els.map((e) => e.querySelector('.t').textContent + ' [' + [...e.querySelectorAll('.tag')].map((t) => t.textContent).join(', ') + ']'));
   console.log('\n' + standard + ':', await p.textContent('.report-head .muted'));
   console.log(rows.filter((r) => /focus|tightly|justified|capital|headings|Scripts block|Many images|HTML is very|structured|robots|llms|sitemap|price|JavaScript runs|AI tools/i.test(r)).join('\n'));
-  await p.click('role=tab[name=/Needs a human check/]');
-  console.log('needs a check:', (await p.$$eval('.problem-head .t', (els) => els.map((e) => e.textContent))).join(' / '));
+  await p.click('role=tab[name=/Needs manual review/]');
+  console.log('manual review:', (await p.$$eval('.problem-head .t', (els) => els.map((e) => e.textContent))).join(' / '));
   if (standard === 'wcag3') await p.screenshot({ path: 'test/shots/9-wcag3-report.png' });
 }
 await p.goto('http://127.0.0.1:8801/#/options');

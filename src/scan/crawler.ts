@@ -9,7 +9,8 @@
 import type { LinkInfo, PageResult, Report, ScanSettings, Severity } from '../shared/types';
 import { pageLimit } from '../shared/types';
 import type { Issue } from '../shared/types';
-import { effectiveSeverity, finalizeReport, makeReport, nodeKey, ruleIssue } from '../shared/report';
+import { finalizeReport, makeReport, nodeKey, ruleIssue } from '../shared/report';
+import { cookieIssues } from './cookies';
 import { NodeInterner, packReport, unpackReport, type PackedReport } from '../shared/pack';
 import { call, isDesktop, type FetchResult, type LinkStatusRow } from '../desktop';
 import { BlockedError, loadEngineSource, KeyboardPlan, scanHtml } from './runner';
@@ -37,7 +38,7 @@ export interface CrawlStats {
   current?: string;
   paused: boolean;
   phase: 'starting' | 'pages' | 'links' | 'saving' | 'done';
-  /** Problems found so far: distinct elements by priority, and kinds of "needs a human check". */
+  /** Problems found so far: distinct elements by priority, and kinds of "needs manual review". */
   found?: FoundSoFar;
   /** The last few pages checked, newest first. */
   recent?: RecentPage[];
@@ -60,11 +61,11 @@ export function tallyPage(page: PageResult, found: FoundSoFar, seen: Set<string>
   let mustFix = 0;
   let total = 0;
   for (const i of page.issues) {
-    const sev = effectiveSeverity(i, settings);
+    const sev = i.severity;
     const nodes = i.nodes.length ? i.nodes : [{ selector: '', html: '' }];
     total += nodes.length;
     if (i.kind !== 'review' && sev === 'critical') mustFix += nodes.length;
-    // "Needs a human check" counts kinds of problem, as the report's top box does.
+    // "Needs manual review" counts kinds of problem, as the report's top box does.
     if (i.kind === 'review') {
       if (!seen.has('review|' + i.rule)) {
         seen.add('review|' + i.rule);
@@ -157,6 +158,7 @@ export class Crawler {
   private found: FoundSoFar = { critical: 0, serious: 0, moderate: 0, minor: 0, review: 0 };
   private recent: RecentPage[] = [];
   private foundKeys = new Set<string>();
+  private cookiesSeen = new Set<string>();
   private origin: string;
   private folder: string;
 
@@ -496,6 +498,7 @@ export class Crawler {
         const page = await scanHtml(res.html, finalUrl, this.settings, host, isDesktop ? (href) => this.css.get(href) ?? null : undefined, await this.newSheets(res.html, finalUrl), (this.kb ??= new KeyboardPlan(this.settings, this.report.pages)));
         page.status = res.status;
         page.stats.bytes = res.bytes;
+        if (res.cookies?.length && this.settings.categories.includes('privacy')) page.issues.push(...cookieIssues(res.cookies, finalUrl, this.cookiesSeen));
         this.interner.intern(page);
         this.handleLinks(finalUrl, item.depth, page.links);
         page.links = [];

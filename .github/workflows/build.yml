@@ -1,7 +1,9 @@
 # Builds the desktop app for Windows, Mac and Linux.
 # - Run it by hand (Actions > Build apps > Run workflow) to get the apps as downloads.
-# - When a release is published, the apps are added to that release, plus
-#   latest.json, the file the app reads to find and install updates.
+# - When a release is published, only the installers people need are added to it,
+#   each with a plain name (Windows, Mac, Linux).
+# - The files the app uses to update itself (latest.json and the Mac update bundle)
+#   go to a separate pre-release called "updates", so the download page stays simple.
 # - Updates are signed with the key in the TAURI_SIGNING_PRIVATE_KEY secret.
 name: Build apps
 
@@ -15,6 +17,8 @@ permissions:
 
 jobs:
   build:
+    # The "updates" pre-release is only a home for update files: never build for it.
+    if: github.event_name != 'release' || github.event.release.tag_name != 'updates'
     strategy:
       fail-fast: false
       matrix:
@@ -22,12 +26,17 @@ jobs:
           - os: windows-latest
             name: windows
             args: ''
+            # "file pattern#name shown on the download page"
+            public: |
+              src-tauri/target/release/bundle/nsis/*-setup.exe#Windows - Site Accessibility Scanner setup.exe
             files: |
               src-tauri/target/release/bundle/nsis/*-setup.exe
               src-tauri/target/release/bundle/nsis/*-setup.exe.sig
           - os: macos-latest
             name: mac
             args: --target universal-apple-darwin --bundles app,dmg
+            public: |
+              src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg#Mac - Site Accessibility Scanner.dmg (Apple chip or Intel)
             files: |
               src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
               src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
@@ -35,6 +44,9 @@ jobs:
           - os: ubuntu-22.04
             name: linux
             args: --bundles appimage,deb
+            public: |
+              src-tauri/target/release/bundle/appimage/*.AppImage#Linux - AppImage (any Linux)
+              src-tauri/target/release/bundle/deb/*.deb#Linux - .deb (Ubuntu, Debian, Mint)
             files: |
               src-tauri/target/release/bundle/appimage/*.AppImage
               src-tauri/target/release/bundle/appimage/*.AppImage.sig
@@ -77,7 +89,7 @@ jobs:
           path: ${{ matrix.files }}
           if-no-files-found: error
 
-      - name: Add to the release
+      - name: Add the installers to the release
         if: github.event_name == 'release'
         shell: bash
         env:
@@ -85,13 +97,16 @@ jobs:
         run: |
           shopt -s nullglob
           files=()
-          while IFS= read -r pattern; do
-            [ -z "$pattern" ] && continue
-            for f in $pattern; do files+=("$f"); done
-          done <<< "${{ matrix.files }}"
+          while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            pattern="${line%%#*}"
+            label="${line#*#}"
+            for f in $pattern; do files+=("$f#$label"); done
+          done <<< "${{ matrix.public }}"
           gh release upload "${{ github.event.release.tag_name }}" "${files[@]}" --clobber
 
-  # Writes latest.json from the signatures above and adds it to the release.
+  # Writes latest.json from the signatures above and puts it, with the Mac update
+  # bundle, on the "updates" pre-release the app checks.
   update-file:
     needs: build
     if: github.event_name == 'release'
@@ -108,10 +123,15 @@ jobs:
           REPO: ${{ github.repository }}
         shell: bash
         run: |
+          gh release view updates -R "$REPO" > /dev/null 2>&1 || gh release create updates -R "$REPO" --prerelease --latest=false --title "App updates (not a download)" --notes "The app reads this to update itself. To download the app, go to the latest release instead: https://github.com/$REPO/releases/latest"
+          mac=$(ls built/*/*.app.tar.gz | head -1)
+          cp "$mac" "mac-update-$TAG.app.tar.gz"
+          gh release upload updates "mac-update-$TAG.app.tar.gz" -R "$REPO" --clobber
           gh release view "$TAG" -R "$REPO" --json assets > assets.json
+          gh release view updates -R "$REPO" --json assets > update-assets.json
           python3 - <<'PY'
           import glob, json, os, datetime
-          assets = json.load(open('assets.json'))['assets']
+          assets = json.load(open('assets.json'))['assets'] + json.load(open('update-assets.json'))['assets']
           def url(suffix):
               hits = [a['url'] for a in assets if a['name'].endswith(suffix)]
               assert len(hits) == 1, (suffix, [a['name'] for a in assets])
@@ -120,9 +140,10 @@ jobs:
               hits = glob.glob('built/**/' + pattern, recursive=True)
               assert len(hits) == 1, (pattern, hits)
               return open(hits[0]).read().strip()
-          mac = {'signature': sig('*.app.tar.gz.sig'), 'url': url('.app.tar.gz')}
+          tag = os.environ['TAG']
+          mac = {'signature': sig('*.app.tar.gz.sig'), 'url': url('mac-update-' + tag + '.app.tar.gz')}
           data = {
-              'version': os.environ['TAG'].lstrip('v'),
+              'version': tag.lstrip('v'),
               'notes': 'See ' + os.environ['NOTES'],
               'pub_date': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
               'platforms': {
@@ -135,4 +156,7 @@ jobs:
           json.dump(data, open('latest.json', 'w'), indent=2)
           print(json.dumps(data, indent=2))
           PY
-          gh release upload "$TAG" latest.json -R "$REPO" --clobber
+          gh release upload updates latest.json -R "$REPO" --clobber
+          # Version 0.3.5 looked for latest.json on the newest release itself. Keep one
+          # copy there so those installs still find their update.
+          gh release upload "$TAG" "latest.json#App update info (you do not need this)" -R "$REPO" --clobber

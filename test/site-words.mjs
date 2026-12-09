@@ -18,7 +18,6 @@ async function scan() {
   await p.click('.toolbar button:has-text("Start check")');
   await p.waitForFunction(() => location.hash.startsWith('#/report/'), null, { timeout: 120000 });
   await p.waitForSelector('.problem');
-  await p.click('role=tab[name=/Needs a human check/]');
   await p.waitForTimeout(300);
 }
 const openSpell = async () => {
@@ -50,12 +49,24 @@ rows = await openSpell();
 ok((await rows.count()) >= before - 1, 'remove works (word returns on next scan)');
 // Paste in a block in the format the fix plan teaches the AI agent.
 await p.locator('summary:has-text("Paste in words")').click();
-await p.fill('#dict-paste', '```site-dictionary\n# site: 127.0.0.1\nFooword\nbarword, bazword\n```');
+await p.fill('.spell-words textarea[id^=dict-paste]', '```site-dictionary\n# site: 127.0.0.1\nFooword\nbarword, bazword\n```');
 await p.click('button:has-text("Add these words")');
 await p.waitForTimeout(300);
 const pasted = JSON.parse(await p.evaluate(() => localStorage.getItem('sitescan.words.127.0.0.1')) || '[]');
 ok(['fooword', 'barword', 'bazword'].every((w) => pasted.includes(w)) && !pasted.some((w) => w.includes('site') || w.includes('`')), 'paste-in added: ' + pasted.join(' '));
 ok((await p.locator('.spell-words [role=status]').innerText()).includes('Added 3'), 'paste-in message');
+// The same list lives in Scan options.
+await p.goto('http://127.0.0.1:8801/#/options');
+await p.fill('#spell-site', '127.0.0.1');
+await p.waitForSelector('#o-spell');
+await p.locator('section:has(#o-spell) summary:has-text("Dictionary for 127.0.0.1")').click();
+ok(await p.locator('section:has(#o-spell) li:has-text("fooword")').count() === 1, 'Scan options shows the site word list');
+await p.fill('section:has(#o-spell) textarea', 'quuxword');
+await p.click('section:has(#o-spell) button:has-text("Add these words")');
+await p.waitForTimeout(300);
+ok((await p.evaluate(() => localStorage.getItem('sitescan.words.127.0.0.1'))).includes('quuxword'), 'Scan options adds words');
+await p.goto('http://127.0.0.1:8801/#/');
+await scan();
 // The fix plan carries the spelling section and the paste-back format.
 await p.click('button:has-text("Download")');
 const [dl] = await Promise.all([p.waitForEvent('download'), p.click('button:has-text("Fix plan for AI")')]);

@@ -74,6 +74,8 @@ export function GuideView() {
         <li>They still hold everything an agent needs: every distinct element, its selector and HTML, the pages it is on, the rule, the standard and how to fix it.</li>
         <li>On a report, <b>Download</b>, then <b>Report file to open later</b>, saves a copy you can keep or send to someone, who opens it with <b>Open a saved report</b>.</li>
         <li>When you scan the same site again, the report shows what changed since last time.</li>
+        <li>Problems are grouped by WCAG level (A, AA, AAA), then accessibility best practices, then other website problems. Inside each group the highest priority comes first. Level says how strict a rule is; priority says how much it hurts visitors, so an AAA problem can still be High.</li>
+        <li>Spelling: names and trade words that are spelled right can be added in <a href="#/options">Scan options</a>, under <b>Spelling: words that are right</b>. Each website has its own list.</li>
       </ul>
 
       <h2 id="schedule">Scheduled scans, email and chat</h2>
@@ -91,7 +93,7 @@ export function GuideView() {
       <h2 id="ai-search">AI search and shopping agents</h2>
       <p>More people now ask ChatGPT, Google's AI answers or Perplexity instead of searching, and AI "agents" shop for them. These checks show whether those tools can find, read and understand your site:</p>
       <ul>
-        <li><b>robots.txt</b> does not block AI crawlers (GPTBot, ClaudeBot, PerplexityBot, Google-Extended and others). Blocking them is your choice, so this shows under "Needs a human check".</li>
+        <li><b>robots.txt</b> does not block AI crawlers (GPTBot, ClaudeBot, PerplexityBot, Google-Extended and others). Blocking them is your choice, so this shows under "Needs manual review".</li>
         <li><b>Structured data</b> (schema.org JSON-LD) says what each page is: your business, products with price and stock, breadcrumbs. It must be valid.</li>
         <li><b>Content is in the HTML</b>, not only built by JavaScript, because many AI crawlers do not run scripts.</li>
         <li><b>A sitemap</b> lists every page, and an optional <b>llms.txt</b> gives AI tools a short summary of the site.</li>
@@ -101,7 +103,7 @@ export function GuideView() {
 
       <h2 id="standards">WCAG 2.2, WCAG 3 and the ADA</h2>
       <ul>
-        <li><b>WCAG 2.1 / 2.2 level AA</b> is what ADA settlements, demand letters and the US Department of Justice's 2024 rule for state and local governments point to. The default is WCAG 2.2 AA.</li>
+        <li><b>WCAG 2.1 / 2.2 level AA</b> is what ADA settlements, demand letters and the US Department of Justice's 2024 rule for state and local governments point to. The default target is WCAG 2.2 AA. Every scan checks all three levels (A, AA and AAA) anyway: many AAA fixes cost nothing and lower the error count.</li>
         <li><b>WCAG 3</b> is a working draft from the W3C (github.com/w3c/wcag3), not a legal standard yet. Each problem shows where it fits in the draft. Pick <b>WCAG 3 draft</b> in Scan options to also run the draft's extra checks (line spacing, line length, justified and all-capital text, pages without headings) along with every WCAG 2.2 check.</li>
         <li><b>Section 508</b> (US federal) and <b>EN 301 549</b> (Europe) are noted where they apply.</li>
       </ul>

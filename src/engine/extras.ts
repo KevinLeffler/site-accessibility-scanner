@@ -175,6 +175,53 @@ export function focusProblems(isVisible: (el: Element) => boolean, all = styleRu
   return out;
 }
 
+const FOCUS_LOOK = ['outline-style', 'outline-width', 'outline-color', 'outline-offset', 'box-shadow', 'background-color', 'background-image', 'color', 'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color', 'border-top-width', 'border-bottom-width', 'text-decoration-line', 'text-decoration-color', 'opacity', 'transform', 'filter', 'font-weight', 'clip', 'clip-path'];
+
+/**
+ * Keyboard focus (WCAG 2.4.7), tested for real: gives each control focus and checks
+ * whether anything about how it (or its parent, or its ::before / ::after) looks
+ * changes. When nothing changes, keyboard users cannot see where they are.
+ * Focus is put back where it was afterwards.
+ */
+export function focusShowsNothing(isVisible: (el: Element) => boolean, skip: Set<Element>): { el: Element; note: string }[] {
+  const look = (el: Element) => {
+    const parts: string[] = [];
+    for (const [node, pseudo] of [[el, null], [el, '::before'], [el, '::after'], [el.parentElement, null]] as const) {
+      if (!node) continue;
+      const cs = getComputedStyle(node, pseudo);
+      for (const p of FOCUS_LOOK) parts.push(cs.getPropertyValue(p));
+    }
+    const r = el.getBoundingClientRect();
+    parts.push([r.left, r.top, r.width, r.height].map(Math.round).join(','));
+    return parts.join('|');
+  };
+  const before = document.activeElement as HTMLElement | null;
+  const out: { el: Element; note: string }[] = [];
+  const controls = [...document.querySelectorAll<HTMLElement>(FOCUSABLE)]
+    .filter((el) => !skip.has(el) && el.tabIndex >= 0 && !(el as HTMLInputElement).disabled && isVisible(el))
+    .slice(0, 300);
+  for (const el of controls) {
+    if (out.length >= 20) break;
+    const was = look(el);
+    try {
+      el.focus({ preventScroll: true });
+    } catch {
+      continue;
+    }
+    if (document.activeElement !== el) continue;
+    // A text box shows a blinking cursor, but only when there is room to type in it.
+    const now = look(el);
+    el.blur();
+    if (was === now) out.push({ el, note: 'Nothing about how it looks changes when it gets keyboard focus (no outline, colour or underline)' });
+  }
+  try {
+    before?.focus({ preventScroll: true });
+  } catch {
+    /* nothing to put back */
+  }
+  return out;
+}
+
 // ---------- the checks ----------
 
 export function extraChecks(add: Add, nodes: Nodes, isVisible: (el: Element) => boolean, opts: { focus: boolean }): void {
@@ -249,7 +296,8 @@ export function extraChecks(add: Add, nodes: Nodes, isVisible: (el: Element) => 
   // Keyboard focus.
   if (opts.focus) {
     const fp = focusProblems(isVisible, all).slice(0, 20);
-    add('a11y-focus-not-visible', nodes(fp.map((x) => x.el), noteOf(fp)));
+    fp.push(...focusShowsNothing(isVisible, new Set(fp.map((x) => x.el))));
+    add('a11y-focus-not-visible', nodes(fp.slice(0, 25).map((x) => x.el), noteOf(fp)));
   }
 
   // Underlined text that is not a link.
@@ -267,7 +315,8 @@ export function extraChecks(add: Add, nodes: Nodes, isVisible: (el: Element) => 
     'use-short-select',
     nodes(
       q<HTMLSelectElement>('select:not([multiple])').filter((s) => {
-        const real = [...s.options].filter((o) => o.value.trim() !== '' && !o.disabled);
+        // "Please choose" / "-- Select --" style first options are prompts, not choices.
+        const real = [...s.options].filter((o, i) => o.value.trim() !== '' && !o.disabled && !(i === 0 && /^\W*(please\s+)?(choose|select|pick)\b|^\W+$/i.test(o.text.trim())));
         return real.length >= 2 && real.length <= 6 && s.getClientRects().length > 0;
       }),
       (s) => `${[...(s as HTMLSelectElement).options].filter((o) => o.value.trim() !== '').length} choices`,
@@ -290,15 +339,20 @@ export function extraChecks(add: Add, nodes: Nodes, isVisible: (el: Element) => 
     return `${px}px (${Math.round(px * 0.75 * 100) / 100}pt)`;
   }));
 
+  // charset on inline scripts, or not utf-8 (scripts added while the page runs count too).
+  add('std-script-charset', nodes(q<HTMLScriptElement>('script[charset]').filter((s) => !s.hasAttribute('src') || s.getAttribute('charset')!.trim().toLowerCase() !== 'utf-8').slice(0, 10),
+    (s) => (s.hasAttribute('src') ? `charset="${s.getAttribute('charset')}" (only "utf-8" is allowed)` : `Inline script with charset="${s.getAttribute('charset')}"`)));
+
   // Long bold / italic runs.
-  const runs = (sel: string, test: (cs: CSSStyleDeclaration) => boolean) =>
+  // Header cells are bold by design, but a long italic note in one is still hard to read.
+  const runs = (sel: string, test: (cs: CSSStyleDeclaration) => boolean, skip = 'h1, h2, h3, h4, h5, h6, th, button, label, [role=heading]') =>
     q(sel).filter((el) => {
-      if (el.closest('h1, h2, h3, h4, h5, h6, th, button, label, [role=heading]')) return false;
+      if (el.closest(skip)) return false;
       if (el.parentElement?.closest(sel)) return false; // count the outermost one only
       return text(el).length > 70 && test(getComputedStyle(el)) && isVisible(el);
     });
   add('use-long-bold', nodes(runs('strong, b', (cs) => parseInt(cs.fontWeight) >= 600).slice(0, 15), (el) => `${text(el).length} characters in bold`));
-  add('use-long-italic', nodes(runs('em, i, cite', (cs) => cs.fontStyle !== 'normal').slice(0, 15), (el) => `${text(el).length} characters in italic`));
+  add('use-long-italic', nodes(runs('em, i, cite', (cs) => cs.fontStyle !== 'normal', 'h1, h2, h3, h4, h5, h6, button, label, [role=heading]').slice(0, 15), (el) => `${text(el).length} characters in italic`));
 }
 
 // ---------- words for the spelling check ----------

@@ -62,9 +62,11 @@ function normalizeUrl(u: string): string {
 export function finalizeReport(report: Report): Report {
   const status = report.linkStatus ?? {};
   const cats = new Set(report.settings.categories);
+  // A search box matters on bigger sites only: small ones are easy to browse from the menu.
+  const bigSite = report.pages.filter((p) => !p.error).length >= 30;
   for (const page of report.pages) {
     page.issues = page.issues.filter(
-      (i) => !['link-broken', 'resource-broken', 'link-unreachable', 'seo-duplicate-title', 'seo-duplicate-description'].includes(i.rule),
+      (i) => !['link-broken', 'resource-broken', 'link-unreachable', 'seo-duplicate-title', 'seo-duplicate-description'].includes(i.rule) && (bigSite || i.rule !== 'use-no-search'),
     );
     if (cats.has('links')) {
       const broken: IssueNode[] = [];
@@ -154,9 +156,24 @@ export function targetLevel(s: { wcagLevel?: string }): 'A' | 'AA' | 'AAA' {
 
 export const LEVEL_RANK = { A: 1, AA: 2, AAA: 3 } as const;
 
-/** A problem only above the owner's target level (e.g. AAA when aiming for AA) is optional, so it counts as Low. */
-export function effectiveSeverity(i: { severity: Severity; wcagLevel?: 'A' | 'AA' | 'AAA' }, s: { wcagLevel?: string }): Severity {
-  return i.wcagLevel && LEVEL_RANK[i.wcagLevel] > LEVEL_RANK[targetLevel(s)] ? 'minor' : i.severity;
+export type LevelGroup = 'A' | 'AA' | 'AAA' | 'bp' | 'web';
+
+/** Which level section a problem is listed under in the report and the fix plan. */
+export function levelGroup(p: { wcagLevel?: 'A' | 'AA' | 'AAA'; category: Category }): LevelGroup {
+  return p.wcagLevel ?? (p.category === 'accessibility' ? 'bp' : 'web');
+}
+
+export const LEVEL_GROUPS: { id: LevelGroup; title: string; blurb: string }[] = [
+  { id: 'A', title: 'WCAG level A', blurb: 'The minimum. Without these, some people cannot use the site at all.' },
+  { id: 'AA', title: 'WCAG level AA', blurb: 'The usual legal target. ADA demand letters and settlements point to this level.' },
+  { id: 'AAA', title: 'WCAG level AAA', blurb: 'Extra. Not legally expected for a whole site, but many fixes are free and every fix lowers the error count.' },
+  { id: 'bp', title: 'Accessibility best practices', blurb: 'Good habits that are not part of WCAG.' },
+  { id: 'web', title: 'Other website problems', blurb: 'Links, search engines, speed, code, privacy and more. Not part of WCAG.' },
+];
+
+/** Splits a priority-sorted list into the level sections, keeping the order inside each. */
+export function byLevel<T extends { wcagLevel?: 'A' | 'AA' | 'AAA'; category: Category }>(list: T[]) {
+  return LEVEL_GROUPS.map((g) => ({ ...g, items: list.filter((p) => levelGroup(p) === g.id) })).filter((g) => g.items.length);
 }
 
 export function nodeKey(n: IssueNode): string {
@@ -168,8 +185,7 @@ export function groupProblems(report: Report): Problem[] {
   const pageIdx = new Map<string, Map<string, { url: string; nodes: IssueNode[] }>>();
   const elIdx = new Map<string, Map<string, ProblemElement>>();
   for (const page of report.pages) {
-    for (const raw of page.issues) {
-      const issue = { ...raw, severity: effectiveSeverity(raw, report.settings) };
+    for (const issue of page.issues) {
       const key = issue.rule + '|' + issue.kind;
       let p = map.get(key);
       if (!p) {
@@ -266,7 +282,9 @@ export function scoreCategories(report: Report, problems: Problem[]): CategorySc
       n++;
       counts[p.severity] += p.count;
       const spread = p.pages.length / pageCount; // share of pages affected
-      penalty += SEVERITY_INFO[p.severity].weight * (0.6 + 0.4 * spread) * (1 + Math.log10(Math.max(1, p.count)));
+      // AAA counts half: it is beyond what the law expects, so it should not sink the score.
+      const levelWeight = p.wcagLevel === 'AAA' ? 0.5 : 1;
+      penalty += levelWeight * SEVERITY_INFO[p.severity].weight * (0.6 + 0.4 * spread) * (1 + Math.log10(Math.max(1, p.count)));
     }
     const score = Math.max(0, Math.round(100 - penalty));
     return {

@@ -105,7 +105,7 @@ export function ScanProgressView() {
                 <li><span><i className="scanbar-dot" style={{ background: 'var(--serious)' }} /> High</span><b>{n(f.serious)}</b></li>
                 <li><span><i className="scanbar-dot" style={{ background: 'var(--moderate)' }} /> Medium</span><b>{n(f.moderate)}</b></li>
                 <li><span><i className="scanbar-dot" style={{ background: 'var(--minor)' }} /> Low</span><b>{n(f.minor)}</b></li>
-                <li><span><i className="scanbar-dot" style={{ background: 'var(--review)' }} /> Needs a human check</span><b>{n(f.review)}</b></li>
+                <li><span><i className="scanbar-dot" style={{ background: 'var(--review)' }} /> Needs manual review</span><b>{n(f.review)}</b></li>
               </ul>
             ) : <p className="faint">Shown when the report is ready.</p>}
           </div>

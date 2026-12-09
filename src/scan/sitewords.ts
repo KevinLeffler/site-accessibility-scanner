@@ -26,6 +26,16 @@ function save(site: string, words: string[]) {
   window.dispatchEvent(new Event(EVENT));
 }
 
+/** Every site that has its own word list, A to Z. */
+export function sitesWithWords(): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k?.startsWith(PREFIX) && siteWords(k.slice(PREFIX.length)).length) out.push(k.slice(PREFIX.length));
+  }
+  return out.sort();
+}
+
 export function addSiteWords(site: string, words: string[]) {
   save(site, [...siteWords(site), ...words.map((w) => w.toLowerCase())]);
 }

@@ -30,6 +30,39 @@ pub struct FetchResult {
     pub html: Option<String>,
     pub bytes: usize,
     pub error: Option<String>,
+    /// Cookies the server set with this page, without their values:
+    /// "name|secure|httponly|samesite=lax|persistent". Used by the privacy checks.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cookies: Vec<String>,
+}
+
+/// Name and settings of each Set-Cookie header. The value is dropped on purpose.
+fn cookie_facts(h: &reqwest::header::HeaderMap) -> Vec<String> {
+    h.get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .filter_map(|c| {
+            let mut parts = c.split(';');
+            let name = parts.next()?.split('=').next()?.trim().to_string();
+            if name.is_empty() {
+                return None;
+            }
+            let mut out = vec![name];
+            for a in parts {
+                let a = a.trim().to_ascii_lowercase();
+                if a == "secure" || a == "httponly" {
+                    out.push(a);
+                } else if a.starts_with("samesite=") {
+                    out.push(a);
+                } else if a.starts_with("expires=") || a.starts_with("max-age=") {
+                    if !out.iter().any(|x| x == "persistent") {
+                        out.push("persistent".into());
+                    }
+                }
+            }
+            Some(out.join("|"))
+        })
+        .collect()
 }
 
 #[derive(Serialize, Clone)]
@@ -136,10 +169,11 @@ impl Net {
 
     pub async fn fetch_page(&self, url: &str) -> FetchResult {
         match self.send(reqwest::Method::GET, url).await {
-            Err(error) => FetchResult { status: 0, final_url: url.into(), content_type: String::new(), html: None, bytes: 0, error: Some(error) },
+            Err(error) => FetchResult { status: 0, final_url: url.into(), content_type: String::new(), html: None, bytes: 0, error: Some(error), cookies: vec![] },
             Ok(r) => {
                 let status = r.status().as_u16();
                 let final_url = r.url().to_string();
+                let cookies = cookie_facts(r.headers());
                 let content_type = r
                     .headers()
                     .get("content-type")
@@ -148,7 +182,7 @@ impl Net {
                     .to_string();
                 let is_html = content_type.contains("html") || content_type.is_empty();
                 if !is_html {
-                    return FetchResult { status, final_url, content_type, html: None, bytes: 0, error: None };
+                    return FetchResult { status, final_url, content_type, html: None, bytes: 0, error: None, cookies };
                 }
                 match r.text().await {
                     Ok(mut text) => {
@@ -160,9 +194,9 @@ impl Net {
                             }
                             text.truncate(cut);
                         }
-                        FetchResult { status, final_url, content_type, html: Some(text), bytes, error: None }
+                        FetchResult { status, final_url, content_type, html: Some(text), bytes, error: None, cookies }
                     }
-                    Err(e) => FetchResult { status, final_url, content_type, html: None, bytes: 0, error: Some(short_error(&e)) },
+                    Err(e) => FetchResult { status, final_url, content_type, html: None, bytes: 0, error: Some(short_error(&e)), cookies },
                 }
             }
         }
