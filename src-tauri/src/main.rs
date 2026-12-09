@@ -216,6 +216,8 @@ fn quit(app_handle: tauri::AppHandle) {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             // SITESCAN_DATA_DIR lets tests use their own folder instead of the real reports.
             let root = std::env::var_os("SITESCAN_DATA_DIR")

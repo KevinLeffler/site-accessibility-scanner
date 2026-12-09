@@ -10,6 +10,7 @@ import { ReportView } from './views/ReportView';
 import { ReportsView } from './views/ReportsView';
 import { ScheduleView } from './views/ScheduleView';
 import { GuideView } from './views/GuideView';
+import { UpdateBanner, useUpdate } from './UpdateBanner';
 
 const INSTALLER = 'download/SiteAccessibilityScanner-setup.exe';
 
@@ -44,6 +45,8 @@ function Shell() {
   const route = useRoute();
   const top = route[0] ?? '';
   const scan = useScan();
+  const [update, setUpdate] = useUpdate(isDesktop);
+  const banner = !isDesktop || (update && !scan.scheduled);
   useEffect(() => {
     document.title = `${TITLES[top] ?? 'Start'} | Site Accessibility Scanner`;
   }, [top]);
@@ -73,11 +76,12 @@ function Shell() {
   }
 
   return (
-    <div className={'shell' + (isDesktop ? '' : ' preview')}>
+    <div className={'shell' + (banner ? ' preview' : '')}>
       <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus(); }}>
         Skip to main content
       </a>
       {!isDesktop && <PreviewBanner />}
+      {isDesktop && update && <UpdateBanner update={update} onClose={() => setUpdate(null)} />}
       <Toolbar />
       <Sidebar top={top} reportId={top === 'report' ? route[1] : undefined} />
       <main id="main" tabIndex={-1} className={'workspace' + (top === 'scan' && scan.running ? ' scanning' : '')}>

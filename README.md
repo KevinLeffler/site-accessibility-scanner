@@ -12,6 +12,8 @@ The app is not signed yet, so the first time you open it:
 - **Mac:** open the `.dmg` and drag the app to Applications. If the Mac says the app "is damaged" or cannot be checked, run `xattr -dr com.apple.quarantine "/Applications/Site Accessibility Scanner.app"` in Terminal once, then open it. Apps you build yourself from the source (below) do not get this warning.
 - **Linux:** make the `.AppImage` runnable (`chmod +x`) and open it, or install the `.deb`. Needs WebKitGTK 4.1 (already on most desktops).
 
+**Updates:** from 0.3.5 on, the app tells you when a new version is out and installs it with one click (Windows, Mac and the Linux AppImage; the `.deb` updates by hand). Updates are signed, and the app refuses one that is not. Updates installed this way usually skip the browser and SmartScreen warnings above.
+
 ![The report: an overall score, a score for each area, and the problems sorted by priority](docs/screenshots/report.png)
 
 ## Built for long scans

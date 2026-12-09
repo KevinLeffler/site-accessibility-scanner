@@ -1,6 +1,6 @@
 [package]
 name = "site-accessibility-scanner"
-version = "0.3.4"
+version = "0.3.5"
 description = "Free desktop scanner for ADA / WCAG accessibility and website health, with fix plans for AI coding agents"
 license = "MIT"
 edition = "2021"
@@ -19,6 +19,8 @@ url = "2"
 flate2 = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "cookies", "gzip", "brotli", "deflate", "charset", "http2", "json"] }
 lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "smtp-transport", "builder", "hostname"] }
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_System_Power"] }

@@ -43,6 +43,8 @@ body { overflow: hidden; }
 .shell.preview .sidebar, .shell.preview .workspace { grid-row: 3; }
 .preview-banner { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 9px 16px; background: #3a2f12; color: #fde9b8; border-bottom: 1px solid #6b5418; font-size: 0.9rem; }
 .preview-banner .faint { color: #e6cf98; }
+.update-banner { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; padding: 8px 16px; background: #0f2a2a; color: #d8f5ef; border-bottom: 1px solid #1f6b62; font-size: 0.9rem; }
+.update-banner .btn-ghost { color: #b9e6dd; }
 
 /* the page being checked */
 .preview-stage.idle { display: none; }

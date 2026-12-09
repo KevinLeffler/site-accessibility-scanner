@@ -1,6 +1,8 @@
 # Builds the desktop app for Windows, Mac and Linux.
 # - Run it by hand (Actions > Build apps > Run workflow) to get the apps as downloads.
-# - When a release is published, the apps are added to that release.
+# - When a release is published, the apps are added to that release, plus
+#   latest.json, the file the app reads to find and install updates.
+# - Updates are signed with the key in the TAURI_SIGNING_PRIVATE_KEY secret.
 name: Build apps
 
 on:
@@ -20,16 +22,22 @@ jobs:
           - os: windows-latest
             name: windows
             args: ''
-            files: src-tauri/target/release/bundle/nsis/*-setup.exe
+            files: |
+              src-tauri/target/release/bundle/nsis/*-setup.exe
+              src-tauri/target/release/bundle/nsis/*-setup.exe.sig
           - os: macos-latest
             name: mac
-            args: --target universal-apple-darwin --bundles dmg
-            files: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            args: --target universal-apple-darwin --bundles app,dmg
+            files: |
+              src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+              src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
+              src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
           - os: ubuntu-22.04
             name: linux
             args: --bundles appimage,deb
             files: |
               src-tauri/target/release/bundle/appimage/*.AppImage
+              src-tauri/target/release/bundle/appimage/*.AppImage.sig
               src-tauri/target/release/bundle/deb/*.deb
     runs-on: ${{ matrix.os }}
     steps:
@@ -58,6 +66,9 @@ jobs:
 
       - name: Build
         shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx tauri build ${{ matrix.args }}
 
       - uses: actions/upload-artifact@v4
@@ -79,3 +90,49 @@ jobs:
             for f in $pattern; do files+=("$f"); done
           done <<< "${{ matrix.files }}"
           gh release upload "${{ github.event.release.tag_name }}" "${files[@]}" --clobber
+
+  # Writes latest.json from the signatures above and adds it to the release.
+  update-file:
+    needs: build
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+      - name: Write and upload latest.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          NOTES: ${{ github.event.release.html_url }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          gh release view "$TAG" -R "$REPO" --json assets > assets.json
+          python3 - <<'PY'
+          import glob, json, os, datetime
+          assets = json.load(open('assets.json'))['assets']
+          def url(suffix):
+              hits = [a['url'] for a in assets if a['name'].endswith(suffix)]
+              assert len(hits) == 1, (suffix, [a['name'] for a in assets])
+              return hits[0]
+          def sig(pattern):
+              hits = glob.glob('built/**/' + pattern, recursive=True)
+              assert len(hits) == 1, (pattern, hits)
+              return open(hits[0]).read().strip()
+          mac = {'signature': sig('*.app.tar.gz.sig'), 'url': url('.app.tar.gz')}
+          data = {
+              'version': os.environ['TAG'].lstrip('v'),
+              'notes': 'See ' + os.environ['NOTES'],
+              'pub_date': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+              'platforms': {
+                  'windows-x86_64': {'signature': sig('*-setup.exe.sig'), 'url': url('-setup.exe')},
+                  'darwin-x86_64': mac,
+                  'darwin-aarch64': mac,
+                  'linux-x86_64': {'signature': sig('*.AppImage.sig'), 'url': url('.AppImage')},
+              },
+          }
+          json.dump(data, open('latest.json', 'w'), indent=2)
+          print(json.dumps(data, indent=2))
+          PY
+          gh release upload "$TAG" latest.json -R "$REPO" --clobber

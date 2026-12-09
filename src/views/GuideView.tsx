@@ -119,7 +119,10 @@ export function GuideView() {
       <p><b>No guarantee.</b> {DISCLAIMER} If you receive a demand letter, talk to a lawyer.</p>
 
       <h2 id="privacy">Privacy</h2>
-      <p>Everything runs on your computer. Pages are checked in a locked-down frame with their scripts off (unless you turn them on). Reports, settings and email passwords stay in the app's folder on this computer. Nothing is sent anywhere except the reports you choose to email or post to chat.</p>
+      <p>Everything runs on your computer. Pages are checked in a locked-down frame with their scripts off (unless you turn them on). Reports, settings and email passwords stay in the app's folder on this computer. Nothing is sent anywhere except the reports you choose to email or post to chat. When it starts, the app asks GitHub if a newer version is out; no information about you or your scans is sent.</p>
+
+      <h2 id="updates">Updates</h2>
+      <p>When a new version is out, a bar at the top says so. Click <b>Update now</b>: the app gets the new version, installs it and restarts. Your reports and settings are kept. Updates are signed, and the app refuses one that is not. It never updates in the middle of a scan or a scheduled run. Versions before 0.3.5 cannot update themselves: install 0.3.5 or later once by hand.</p>
     </article>
   );
 }
