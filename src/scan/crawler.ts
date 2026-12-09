@@ -16,6 +16,7 @@ import { call, isDesktop, type FetchResult, type LinkStatusRow, type SavedSignIn
 import { BlockedError, loadEngineSource, KeyboardPlan, PhonePlan, scanHtml } from './runner';
 import type { Sheet } from './source';
 import { inspectPdf, pdfProblems, type PdfFacts } from './pdf';
+import { frameMark } from '../shared/vendor';
 
 export type Scope = 'site' | 'folder' | 'page' | 'links';
 
@@ -126,6 +127,13 @@ const MAX_SITEMAPS = 50;
 const MAX_PDFS = 100;
 /** Once this many style files are checked, files from other websites are no longer added. */
 const MAX_SHEETS = 300;
+/** Most different tools of other companies (frames) opened and checked in one scan. */
+const MAX_FRAMES = 30;
+/**
+ * Rules about a whole page, which a tool inside a frame is not: a page title, one main
+ * area, a first heading, a way to skip the menu, room to zoom.
+ */
+const NOT_FOR_FRAMES = new Set(['document-title', 'bypass', 'landmark-one-main', 'page-has-heading-one', 'region', 'meta-viewport', 'meta-viewport-large', 'a11y-reflow', 'a11y-text-spacing', 'a11y-meta-refresh', 'a11y-pdf-link', 'a11y-embedded-media', 'a11y-frame-not-checked', 'kb-skip-broken']);
 const MAX_PDF_REFS = 200;
 const MAX_PDF_BYTES = 20 * 1024 * 1024;
 const IP_HOST = /^(\d{1,3}(\.\d{1,3}){3}|\[.*\])$/;
@@ -485,13 +493,13 @@ export class Crawler {
   /** Untouched text of this site's style sheets, for the CSS checks (dropped once checked). */
   private rawCss = new Map<string, string>();
 
-  private async loadCss(html: string, pageUrl: string) {
+  private async loadCss(html: string, pageUrl: string, forChecks = true) {
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const base = (() => { try { return new URL(doc.querySelector('base[href]')?.getAttribute('href') ?? pageUrl, pageUrl).href; } catch { return pageUrl; } })();
     const hrefs = [...doc.querySelectorAll('link[rel~="stylesheet"][href]')].map((l) => { try { return new URL(l.getAttribute('href')!, base).href; } catch { return ''; } }).filter((h) => h && !this.css.has(h));
     for (const href of hrefs.slice(0, 20)) {
       const text = await call<string | null>('fetch_text', { url: href }).catch(() => null);
-      if (text != null && this.rawCss.size < 200) this.rawCss.set(href, text);
+      if (forChecks && text != null && this.rawCss.size < 200) this.rawCss.set(href, text);
       // Make url(...) inside the sheet point at the right place once it sits in the page.
       this.css.set(href, text == null ? null : text.replace(/url\(\s*(['"]?)(?!data:|https?:|\/\/|#)([^'")]+)\1\s*\)/gi, (_m, q, u) => { try { return `url(${q}${new URL(u, href).href}${q})`; } catch { return _m; } }));
       if (this.css.size > 400) this.css.delete(this.css.keys().next().value!);
@@ -533,6 +541,61 @@ export class Crawler {
       out.push(other ? { href: abs, text, other } : { href: abs, text });
     }
     return out;
+  }
+
+  // ---------- tools of other companies, in frames ----------
+
+  /** What was found inside each tool, by the tool's address without the part after "?". */
+  private frames = new Map<string, Promise<Issue[] | null>>();
+
+  /**
+   * A booking form, chat box or other tool from another company sits in a frame. Visitors
+   * use it as part of this site, so the scan opens it and checks it (each tool once), and
+   * puts what it finds on the page, marked as that company's code. It counts like any
+   * other problem: the owner answers for what is on the site.
+   */
+  private async addFrameFindings(page: PageResult) {
+    if (!this.settings.categories.includes('accessibility')) return;
+    const listed = page.issues.find((i) => i.rule === 'a11y-frame-not-checked');
+    if (!listed) return;
+    // The engine has picked the frames that are real tools (shown, big enough, not a player).
+    const hosts = new Set(listed.nodes.map((n) => /^From ([^\s(:]+)/.exec(n.note ?? '')?.[1]).filter(Boolean));
+    for (const l of page.links) {
+      if (l.type !== 'iframe') continue;
+      let u: URL;
+      try { u = new URL(l.href); } catch { continue; }
+      const host = u.hostname.replace(/^www\./, '');
+      if (!hosts.has(host)) continue;
+      const key = u.origin + u.pathname;
+      let job = this.frames.get(key);
+      if (!job) {
+        if (this.frames.size >= MAX_FRAMES) continue;
+        this.frames.set(key, (job = this.checkFrame(u.href, host).catch(() => null)));
+      }
+      const found = await job;
+      for (const f of found ?? []) {
+        const nodes = f.nodes.map((n) => ({ ...n, selector: l.selector + ' >> ' + n.selector, note: frameMark(host) + (n.note ? ': ' + n.note : '') }));
+        const have = page.issues.find((i) => i.rule === f.rule && i.kind === f.kind);
+        if (have) have.nodes.push(...nodes);
+        else page.issues.push({ ...f, nodes });
+      }
+    }
+  }
+
+  /** Opens one tool by its own address and checks it. null = it could not be opened. */
+  private async checkFrame(url: string, host: string): Promise<Issue[] | null> {
+    this.status = 'Checking a tool from ' + host;
+    this.emit();
+    const res = await this.fetchPage(url);
+    const el = this.host();
+    if (!res.html || res.status >= 400 || !el) return null;
+    const at = normalizeUrl(res.finalUrl || url);
+    // Accessibility only, and nothing that is about a whole page or a whole site.
+    const s: ScanSettings = { ...this.settings, categories: ['accessibility'], bestPractices: false, checkLinks: false, phone: false, pdfs: false };
+    if (isDesktop) await this.loadCss(res.html, at, false);
+    const page = await scanHtml(res.html, at, s, el, isDesktop ? (href) => this.css.get(href) ?? null : undefined);
+    if (page.error) return null;
+    return page.issues.filter((i) => i.kind === 'violation' && i.category === 'accessibility' && !NOT_FOR_FRAMES.has(i.rule));
   }
 
   private async getText(url: string): Promise<string | null> {
@@ -1118,6 +1181,7 @@ export class Crawler {
         page.status = res.status;
         page.stats.bytes = res.bytes;
         if (res.cookies?.length && this.settings.categories.includes('privacy')) page.issues.push(...cookieIssues(res.cookies, finalUrl, this.cookiesSeen));
+        await this.addFrameFindings(page);
         this.interner.intern(page);
         this.handleLinks(finalUrl, item.depth, page.links);
         this.collectPdfs(finalUrl, page.links);

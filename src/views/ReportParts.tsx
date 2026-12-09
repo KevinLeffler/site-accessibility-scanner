@@ -3,7 +3,7 @@ import type { Report, Severity } from '../shared/types';
 import { CATEGORY_INFO } from '../shared/types';
 import { groupProblems, overallScore, scoreCategories, siteName, type Problem } from '../shared/report';
 import { toMarkdown } from '../shared/markdown';
-import { mailText, vendorMails, VENDOR_RULES } from '../shared/vendor';
+import { mailText, vendorMails, vendorPart } from '../shared/vendor';
 import { listReports, loadReport } from '../scan/store';
 import { dictionaryBlock, parseDictionary } from '../shared/dictionary';
 import { addSiteWords, onSiteWords, removeSiteWord, siteKey, siteWords, spellWord } from '../scan/sitewords';
@@ -25,6 +25,7 @@ export function ProblemRow({ p, report }: { p: Problem; report: Report }) {
     return toMarkdown(sub, { maxExamples: 25 });
   };
   const shared = p.elements.some((e) => e.pages.length > 1);
+  const vendor = vendorPart(p);
   return (
     <div className="problem" data-open={open}>
       <button type="button" className="problem-head" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(!open)}>
@@ -40,7 +41,7 @@ export function ProblemRow({ p, report }: { p: Problem; report: Report }) {
             )}
             {p.commonlyCited && <span className="tag tag-legal">Often in ADA letters</span>}
             {shared && <span className="tag">In a shared template</span>}
-            {VENDOR_RULES.has(p.rule) && <span className="tag tag-vendor">Another company's code</span>}
+            {vendor !== 'none' && <span className="tag tag-vendor">{vendor === 'all' ? "Another company's code" : "Partly another company's code"}</span>}
           </span>
         </span>
         <span className="cnt">{p.elements.length.toLocaleString()} element{p.elements.length === 1 ? '' : 's'} on {p.pages.length.toLocaleString()} page{p.pages.length === 1 ? '' : 's'}</span>
@@ -69,7 +70,7 @@ export function ProblemRow({ p, report }: { p: Problem; report: Report }) {
             </div>
           </div>
           {p.rule === 'use-spelling' && <SpellingWords p={p} report={report} />}
-          {VENDOR_RULES.has(p.rule) && <VendorEmails p={p} report={report} />}
+          {vendor !== 'none' && <VendorEmails p={p} report={report} />}
           <h4>Where ({p.elements.length.toLocaleString()} distinct element{p.elements.length === 1 ? '' : 's'})</h4>
           {p.elements.slice(0, more).map((el, i) => (
             <div className="where" key={i}>
@@ -109,7 +110,7 @@ function VendorEmails({ p, report }: { p: Problem; report: Report }) {
   return (
     <div className="vendor-mails">
       <h4>Ready-made email{mails.length === 1 ? '' : 's'} for the other compan{mails.length === 1 ? 'y' : 'ies'}</h4>
-      <p className="muted">This part is not your code, so you cannot fix it yourself. Copy the email, paste it into your mail program, and add the company's address (look for Contact or Support on their website). Put your name at the end. If the name below is only a download network (a CDN) for a well-known code library, write to the people who make the library instead.</p>
+      <p className="muted">{vendorPart(p) === 'some' ? 'Some of these places are inside a tool from another company (their note says so). That part' : 'This part'} is not your code, so you cannot fix it yourself. It still counts in your score: visitors meet it on your site. Copy the email, paste it into your mail program, and add the company's address (look for Contact or Support on their website). Put your name at the end. If the name below is only a download network (a CDN) for a well-known code library, write to the people who make the library instead.</p>
       <ul className="vendor-list">
         {mails.map((m) => (
           <li key={m.host}>

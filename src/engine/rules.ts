@@ -504,8 +504,8 @@ export const RULES: Record<string, RuleMeta> = {
   'a11y-frame-not-checked': {
     category: 'accessibility', severity: 'minor', kind: 'review',
     title: 'Part of the page comes from another website and was not checked',
-    why: 'A booking form, map, chat box or other tool from another company sits inside the page. The scan cannot look inside it, but your visitors use it as part of your site, and you answer for it.',
-    fix: 'Try each embedded tool with the keyboard only and with a screen reader. If it fails, ask the company for its accessibility statement (often called a VPAT), switch to a tool that passes, or offer the same thing another way (a phone number, a plain form).',
+    why: 'A booking form, map, chat box or other tool from another company sits inside the page. Your visitors use it as part of your site, and you answer for it. The scan opens the tool and checks it where it can: what it finds is listed with your other problems, marked "In the tool from ...", and counts in your score. But a tool cannot be checked fully from outside the page it sits in.',
+    fix: 'Try each embedded tool with the keyboard only and with a screen reader. If it fails, send the company the ready-made email from this report, ask for its accessibility statement (often called a VPAT), switch to a tool that passes, or offer the same thing another way (a phone number, a plain form).',
     standards: ['WCAG 2.0 A 4.1.2'],
   },
 
@@ -612,10 +612,10 @@ export const RULES: Record<string, RuleMeta> = {
     standards: ['CSS standard'],
   },
   'std-css-other-company': {
-    category: 'standards', severity: 'minor', kind: 'review',
+    category: 'standards', severity: 'minor',
     title: 'Code mistakes in a style file from another company',
-    why: 'This style file is loaded from another website (a font service, a booking tool, a code library), so it is not your code. A mistake makes browsers skip that bit of style. It does not count against your score, because you cannot fix that file yourself.',
-    fix: 'Do not edit the file. If you picked the version, move to the newest one. Or tell the company: the report has a ready-made email for each one. If the file is really yours (some site builders keep your own style files on another address), fix it there.',
+    why: 'This style file is loaded from another website (a font service, a booking tool, a code library), so it is not your code. A mistake makes browsers skip that bit of style. It still counts in your score: your visitors get it as part of your site.',
+    fix: 'Do not edit the file. If you picked the version, move to the newest one. Or tell the company: the report has a ready-made email for each one. If they do not fix it, think about another tool. If the file is really yours (some site builders keep your own style files on another address), fix it there.',
     standards: ['CSS standard'],
   },
 
