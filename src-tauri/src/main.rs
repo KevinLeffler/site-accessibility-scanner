@@ -6,6 +6,7 @@
 
 mod net;
 mod sched;
+mod signin;
 mod store;
 
 use sched::{Awake, EmailSettings, LaunchJob, NewSchedule, OutFile, ScheduleRow};
@@ -19,6 +20,10 @@ struct App {
     store: store::Store,
     awake: Mutex<Awake>,
     launch: Mutex<Option<LaunchJob>>,
+    /// The site name typed when the sign-in window was opened.
+    signin_for: Mutex<Option<String>>,
+    /// One piece of sign-in work at a time (they share one hidden window).
+    signin_lock: tokio::sync::Mutex<()>,
 }
 
 // ---------------- scanning ----------------
@@ -264,8 +269,16 @@ fn main() {
                 store: store::Store::new(root),
                 awake: Mutex::new(Awake::new()),
                 launch: Mutex::new(sched::launch_job_from_args()),
+                signin_for: Mutex::new(None),
+                signin_lock: tokio::sync::Mutex::new(()),
             });
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing the app's own window also closes a sign-in window that is still open.
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed) {
+                signin::close_all(window.app_handle());
+            }
         })
         .invoke_handler(tauri::generate_handler![
             fetch_page,
@@ -299,7 +312,13 @@ fn main() {
             launch_job,
             write_outputs,
             log_line,
-            quit
+            quit,
+            signin::signin_open,
+            signin::signin_done,
+            signin::signin_cancel,
+            signin::signin_list,
+            signin::signin_forget,
+            signin::signin_use
         ])
         .run(tauri::generate_context!())
         .expect("error while running Site Accessibility Scanner");

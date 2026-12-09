@@ -3,14 +3,41 @@
 
 use futures::stream::{self, StreamExt};
 use serde::Serialize;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
 const MAX_HTML_BYTES: usize = 6 * 1024 * 1024;
-const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 SiteAccessibilityScanner/0.2";
+/// The sign-in window uses the same name, so a site sees one browser, not two.
+pub const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 SiteAccessibilityScanner/0.2";
+
+/// One cookie as a Set-Cookie line, and the address it belongs to.
+pub type CookieLine = (String, url::Url);
+
+/// The downloader's cookies. Every scan starts with none; a scan that uses a saved
+/// sign-in gets that one site's cookies put in. Swapped as a whole, never edited.
+struct Cookies(RwLock<Arc<reqwest::cookie::Jar>>);
+
+impl reqwest::cookie::CookieStore for Cookies {
+    fn set_cookies(&self, headers: &mut dyn Iterator<Item = &reqwest::header::HeaderValue>, url: &url::Url) {
+        self.0.read().unwrap().set_cookies(headers, url)
+    }
+    fn cookies(&self, url: &url::Url) -> Option<reqwest::header::HeaderValue> {
+        self.0.read().unwrap().cookies(url)
+    }
+}
+
+fn jar_of(cookies: &[CookieLine]) -> reqwest::cookie::Jar {
+    let jar = reqwest::cookie::Jar::default();
+    for (line, url) in cookies {
+        jar.add_cookie_str(line, url);
+    }
+    jar
+}
 
 pub struct Net {
     client: reqwest::Client,
+    cookies: Arc<Cookies>,
     /// Speed limit: the gap between two requests to the same site, and when each site's next may start.
     pace: Mutex<Pace>,
 }
@@ -75,16 +102,37 @@ pub struct LinkStatus {
 
 impl Net {
     pub fn new() -> Self {
+        let cookies = Arc::new(Cookies(RwLock::new(Arc::new(reqwest::cookie::Jar::default()))));
         let client = reqwest::Client::builder()
             .user_agent(USER_AGENT)
-            .cookie_store(true)
+            .cookie_provider(cookies.clone())
             .redirect(reqwest::redirect::Policy::limited(10))
             .connect_timeout(Duration::from_secs(20))
             .timeout(Duration::from_secs(90))
             .pool_max_idle_per_host(8)
             .build()
             .expect("http client");
-        Net { client, pace: Mutex::new(Pace { gap: Duration::from_millis(1000), chosen: Duration::from_millis(1000), next: Default::default() }) }
+        Net { client, cookies, pace: Mutex::new(Pace { gap: Duration::from_millis(1000), chosen: Duration::from_millis(1000), next: Default::default() }) }
+    }
+
+    /// Throws away every cookie the downloader holds and starts again with these.
+    pub fn set_cookies(&self, cookies: &[CookieLine]) {
+        *self.cookies.0.write().unwrap() = Arc::new(jar_of(cookies));
+    }
+
+    /// Where one address ends up, and the answer code, for a visitor with exactly these
+    /// cookies and no others. Does not touch the downloader's own cookies. None = no answer.
+    pub async fn look(url: &str, cookies: &[CookieLine]) -> Option<(u16, String)> {
+        let client = reqwest::Client::builder()
+            .user_agent(USER_AGENT)
+            .cookie_provider(Arc::new(jar_of(cookies)))
+            .redirect(reqwest::redirect::Policy::limited(10))
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(30))
+            .build()
+            .ok()?;
+        let r = client.get(url).header("accept", "text/html,application/xhtml+xml,*/*;q=0.8").send().await.ok()?;
+        Some((r.status().as_u16(), r.url().to_string()))
     }
 
     /// Sets the speed limit in requests per second (e.g. 0.5, 1, 3, 8).

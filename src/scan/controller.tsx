@@ -103,7 +103,7 @@ export function ScanProvider({ children }: { children: ReactNode }) {
       setScanType(SCOPE_LABEL[sc]);
       setUnfinished(null);
       go('scan');
-      const c = new Crawler(start, sc, st, () => host.current, setStats, resumeFrom);
+      const c = new Crawler(start, sc, st, () => host.current, setStats, resumeFrom, !!job);
       crawler.current = c;
       c.run()
         .then((r) => finish(r, job))

@@ -52,6 +52,23 @@ export interface FetchResult {
   cookies?: string[];
 }
 
+/** A sign-in saved for a website. No secrets: the app keeps the cookies in its own browser profile. */
+export interface SavedSignIn {
+  /** Site names without "www." */
+  hosts: string[];
+  /** The page the sign-in window was showing when it was saved. */
+  page: string;
+  /** Seconds since 1970. */
+  at: number;
+  /** Only a signed-in visitor gets `page`, so the app can tell when the sign-in ends. */
+  proven: boolean;
+}
+
+export interface SignInOutcome {
+  result: 'proven' | 'unsure' | 'failed' | 'nocookies';
+  saved?: SavedSignIn | null;
+}
+
 export interface LinkStatusRow {
   url: string;
   status: number;

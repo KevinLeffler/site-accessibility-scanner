@@ -121,6 +121,8 @@ export interface ScanSettings {
   phone?: boolean;
   /** Download linked PDF files and check them. On unless false. */
   pdfs?: boolean;
+  /** Use the sign-in saved for the site, to check the pages behind its login (desktop app only). */
+  signIn?: boolean;
 }
 
 export const DEFAULT_SETTINGS: ScanSettings = {

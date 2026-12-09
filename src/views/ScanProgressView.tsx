@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useScan } from '../scan/controller';
 import { fmtDuration } from '../scan/crawler';
 import { speedText } from '../shared/types';
-import { Icon } from '../ui/common';
+import { go, Icon } from '../ui/common';
 
 const MORE_KEY = 'sitescan.progressMore';
 
@@ -89,7 +89,12 @@ export function ScanProgressView() {
         <span><b>{fmtDuration(s?.elapsedMs ?? 0)}</b> running</span>
         <span>{s?.remainingMs != null ? <><b>~{fmtDuration(s.remainingMs)}</b> to go</> : 'working out the time left'}</span>
         {s?.slowed && !s.paused && <span className="scanbar-note">The site asked for a break, so the scan slowed down.</span>}
-        {s?.paused && <span className="scanbar-note">Nothing is lost. Press Resume to carry on.</span>}
+        {s?.paused && !s.needsSignIn && <span className="scanbar-note">Nothing is lost. Press Resume to carry on.</span>}
+        {s?.needsSignIn && (
+          <span className="scanbar-note" role="alert">
+            The website signed the scan out. <button type="button" className="linklike" onClick={() => go('options')}>Open Scan options</button>, sign in again, then press Resume.
+          </span>
+        )}
         <button type="button" className="scanbar-more" aria-expanded={more} aria-controls="scanbar-drawer" onClick={toggleMore}>
           {more ? 'Less' : 'More details'} <span className={"scanbar-chev" + (more ? " up" : "")}><Icon name="chevron" /></span>
         </button>

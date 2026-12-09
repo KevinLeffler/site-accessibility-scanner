@@ -4,7 +4,9 @@ import { CATEGORY_INFO, pageLimit } from '../shared/types';
 import { RULES } from '../engine/rules';
 import { scanFiles, scanPasted, toSiteFiles, type SiteFile } from '../scan/runner';
 import type { QuickJob } from '../scan/controller';
+import { isDesktop } from '../desktop';
 import { Icon } from '../ui/common';
+import { SignInPanel } from './SignInPanel';
 
 async function readEntry(entry: FileSystemEntry, prefix: string, out: File[]): Promise<void> {
   if (entry.isFile) {
@@ -253,6 +255,8 @@ export function SettingsPanel({ settings, onChange }: { settings: ScanSettings; 
         <label className="check"><input type="checkbox" checked={settings.subdomains !== false} onChange={(e) => set('subdomains', e.target.checked)} /><span><b>Include sub-sites</b><span>Also checks addresses such as shop.your-business.com and blog.your-business.com when the scan finds links to them. With or without "www" always counts as the same site.</span></span></label>
         <label className="check"><input type="checkbox" checked={settings.runScripts} onChange={(e) => set('runScripts', e.target.checked)} /><span><b>Run the page's own scripts</b><span>Turn on for sites that build their pages with JavaScript. A page that is empty without its scripts is checked with them on anyway. Scripts run in a locked-down sandbox.</span></span></label>
       </section>
+
+      {isDesktop && <SignInPanel settings={settings} onChange={onChange} />}
     </div>
   );
 }
