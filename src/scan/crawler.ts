@@ -148,6 +148,8 @@ const HAS_SCRIPT = /<script\b(?![^>]*\btype=["']?(?:application\/(?:ld\+)?json|t
 
 /** What became of one tool: checked (with what was found), or why not. */
 type FrameResult = { found: Issue[] } | { why: 'scripts' | 'unreachable' | 'elsewhere' };
+/** Rules of thumb for the hidden window a script-built tool is checked in, when the frame gives no size. */
+const TOOL_WINDOW = { width: 480, height: 720 };
 const MAX_PDF_REFS = 200;
 const MAX_PDF_BYTES = 20 * 1024 * 1024;
 const IP_HOST = /^(\d{1,3}(\.\d{1,3}){3}|\[.*\])$/;
@@ -604,13 +606,13 @@ export class Crawler {
           this.framesOver = true;
           continue;
         }
-        this.frames.set(key, (job = this.checkFrame(u.href, host)));
+        this.frames.set(key, (job = this.checkFrame(u.href, host, l.html)));
       }
       const got = await job;
       const tail = ': test it with the keyboard and a screen reader';
       const start = (node.note ?? '').split(tail)[0];
       if ('why' in got) {
-        const why = got.why === 'scripts' ? 'It builds itself with scripts, so the scan cannot check it from outside its own page.' : got.why === 'elsewhere' ? 'Its address leads to another website, so the scan did not check it.' : 'The scan could not open it.';
+        const why = got.why === 'scripts' ? (isDesktop ? 'It builds itself with scripts, and the scan could not check it in a window of its own.' : 'It builds itself with scripts, so the scan cannot check it from outside its own page (the desktop app can).') : got.why === 'elsewhere' ? 'Its address leads to another website, so the scan did not check it.' : 'The scan could not open it.';
         node.note = `${start}. ${why} Test it with the keyboard and a screen reader`;
         continue;
       }
@@ -626,7 +628,7 @@ export class Crawler {
   }
 
   /** Opens one tool by its own address and checks it, if it is a tool that can be judged from outside. */
-  private async checkFrame(url: string, host: string): Promise<FrameResult> {
+  private async checkFrame(url: string, host: string, tag = ''): Promise<FrameResult> {
     if (this.deadFrameHosts.has(host)) return { why: 'unreachable' };
     this.status = 'Checking a tool from ' + host;
     this.emit();
@@ -640,12 +642,33 @@ export class Crawler {
     const at = normalizeUrl(res.finalUrl || url);
     // The address sent the scan somewhere else: what is there is not this company's tool.
     try { if (bareHost(new URL(at).hostname) !== host) return { why: 'elsewhere' }; } catch { return { why: 'unreachable' }; }
-    if (HAS_SCRIPT.test(res.html)) return { why: 'scripts' };
     // Accessibility only, and nothing that is about a whole page or a whole site.
     const s: ScanSettings = { ...this.settings, categories: ['accessibility'], bestPractices: false, checkLinks: false, phone: false, pdfs: false, runScripts: false };
-    if (isDesktop) await this.loadCss(res.html, at);
-    const page = await scanHtml(res.html, at, s, el, isDesktop ? (href) => this.css.get(href) ?? null : undefined);
-    if (page.error) return { why: 'unreachable' };
+    let page: PageResult;
+    if (HAS_SCRIPT.test(res.html)) {
+      // A tool that builds itself with scripts only works at its own address. The locked-down
+      // frame cannot give it that, so the desktop app opens it in a window of its own (off the
+      // screen) and runs the same checker there.
+      if (!isDesktop) return { why: 'scripts' };
+      const size = (name: string, fallback: number) => Number(new RegExp(`\\b${name}=["']?(\\d{2,4})(?!%)`, 'i').exec(tag)?.[1]) || fallback;
+      const raw = await call<string>('tool_check', {
+        url,
+        width: size('width', TOOL_WINDOW.width),
+        height: size('height', TOOL_WINDOW.height),
+        options: JSON.stringify({ settings: s, focusCheck: true, keyboard: s.keyboard !== 'off' }),
+      }).catch(() => null);
+      let got: { url?: string; page?: PageResult; error?: string } | null = null;
+      try { got = raw ? JSON.parse(raw) : null; } catch { got = null; }
+      if (!got?.page || got.page.error) return { why: 'scripts' };
+      // The tool took the window somewhere else: what is there is not this company's tool.
+      try { if (bareHost(new URL(got.url ?? at).hostname) !== host) return { why: 'elsewhere' }; } catch { return { why: 'scripts' }; }
+      page = got.page;
+    } else {
+      if (isDesktop) await this.loadCss(res.html, at);
+      page = await scanHtml(res.html, at, s, el, isDesktop ? (href) => this.css.get(href) ?? null : undefined);
+      if (page.error) return { why: 'unreachable' };
+    }
+    if (!Array.isArray(page.issues)) return { why: 'scripts' };
     return { found: page.issues.filter((i) => i.kind === 'violation' && i.category === 'accessibility' && !NOT_FOR_FRAMES.has(i.rule) && !i.rule.startsWith('wcag3-')) };
   }
 

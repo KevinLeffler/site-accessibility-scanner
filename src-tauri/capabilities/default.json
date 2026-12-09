@@ -46,6 +46,7 @@
     "allow-signin-list",
     "allow-signin-forget",
     "allow-signin-use",
-    "allow-signin-shown"
+    "allow-signin-shown",
+    "allow-tool-check"
   ]
 }

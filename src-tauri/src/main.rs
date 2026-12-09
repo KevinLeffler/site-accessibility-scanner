@@ -8,6 +8,7 @@ mod net;
 mod sched;
 mod signin;
 mod store;
+mod tool;
 
 use sched::{Awake, EmailSettings, LaunchJob, NewSchedule, OutFile, ScheduleRow};
 use std::path::PathBuf;
@@ -24,6 +25,8 @@ struct App {
     signin_for: Mutex<Option<String>>,
     /// One piece of sign-in work at a time (they share one hidden window).
     signin_lock: tokio::sync::Mutex<()>,
+    /// One tool of another company is checked at a time (they share one hidden window).
+    tool_lock: tokio::sync::Mutex<()>,
 }
 
 // ---------------- scanning ----------------
@@ -322,6 +325,7 @@ fn main() {
                 launch: Mutex::new(sched::launch_job_from_args()),
                 signin_for: Mutex::new(None),
                 signin_lock: tokio::sync::Mutex::new(()),
+                tool_lock: tokio::sync::Mutex::new(()),
             });
             if quiet_windows() {
                 if let Some(main) = app.get_webview_window("main") {
@@ -334,6 +338,7 @@ fn main() {
             // Closing the app's own window also closes a sign-in window that is still open.
             if window.label() == "main" && matches!(event, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed) {
                 signin::close_all(window.app_handle());
+                tool::close(window.app_handle());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -375,7 +380,8 @@ fn main() {
             signin::signin_list,
             signin::signin_forget,
             signin::signin_use,
-            signin::signin_shown
+            signin::signin_shown,
+            tool::tool_check
         ])
         .run(context)
         .expect("error while running Site Accessibility Scanner");

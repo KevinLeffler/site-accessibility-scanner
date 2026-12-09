@@ -504,7 +504,7 @@ export const RULES: Record<string, RuleMeta> = {
   'a11y-frame-not-checked': {
     category: 'accessibility', severity: 'minor', kind: 'review',
     title: 'Part of the page comes from another website: check it by hand',
-    why: 'A booking form, map, chat box or other tool from another company sits inside the page. Your visitors use it as part of your site, and you answer for it. In a site scan, a tool made of plain HTML is opened and checked: what is found is listed with your other problems, marked "In the tool from ...", and counts in your score. Most tools build themselves with scripts and only work inside their own page. The scan cannot judge those from outside, so each note below says what was done.',
+    why: 'A booking form, map, chat box or other tool from another company sits inside the page. Your visitors use it as part of your site, and you answer for it. In a site scan each tool is opened and checked: what is found is listed with your other problems, marked "In the tool from ...", and counts in your score. A tool that builds itself with scripts only works at its own address, so the desktop app opens it there, in a window you do not see (the browser preview cannot). Each note below says what was done. A tool is checked on its own, not as it sits in your page, and a scan never finds everything.',
     fix: 'Try each embedded tool with the keyboard only and with a screen reader. If it fails, send the company the ready-made email from this report, ask for its accessibility statement (often called a VPAT), switch to a tool that passes, or offer the same thing another way (a phone number, a plain form).',
     standards: ['WCAG 2.0 A 4.1.2'],
   },

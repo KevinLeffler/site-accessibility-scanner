@@ -68,7 +68,7 @@ fn related(a: &str, b: &str) -> bool {
     a == b || a.ends_with(&format!(".{b}")) || b.ends_with(&format!(".{a}"))
 }
 
-fn web(url: &str) -> Result<Url, String> {
+pub fn web(url: &str) -> Result<Url, String> {
     let u = Url::parse(url.trim()).map_err(|_| "That is not a web address.".to_string())?;
     if !matches!(u.scheme(), "http" | "https") || u.host_str().is_none() || url.len() > 2000 {
         return Err("That is not a web address.".into());
@@ -77,7 +77,7 @@ fn web(url: &str) -> Result<Url, String> {
 }
 
 /// The sign-in window may only show websites: never the app's own pages, files or scripts-as-addresses.
-fn may_show(u: &Url) -> bool {
+pub fn may_show(u: &Url) -> bool {
     match u.scheme() {
         "http" | "https" => {
             let host = u.host_str().unwrap_or("").trim_end_matches('.').to_ascii_lowercase();
