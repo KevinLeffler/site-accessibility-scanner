@@ -35,7 +35,7 @@ export function notifyContent(report: Report, change: Change | null) {
   const lines = [
     `Site Accessibility Scanner: ${site}`,
     `Score ${score}/100 | ${pages} pages | ${fixes.length} problem types`,
-    `Must fix: ${count('critical')} | High: ${count('serious')} | Medium: ${count('moderate')} | Low: ${count('minor')} (distinct elements)`,
+    `Critical: ${count('critical')} | High: ${count('serious')} | Medium: ${count('moderate')} | Low: ${count('minor')} (distinct elements)`,
     change ? `Since last scan: score ${change.prevScore} -> ${score}, ${change.fixed} problem types gone, ${change.added} new` : '',
   ].filter(Boolean);
   const top = fixes.slice(0, 10);

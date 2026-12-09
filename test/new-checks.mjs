@@ -13,7 +13,7 @@ await p.fill('#address', 'http://127.0.0.1:8802/checks.html');
 await p.click('.toolbar button:has-text("Start check")');
 await p.waitForFunction(() => location.hash.startsWith('#/report/'), null, { timeout: 120000 });
 await p.waitForSelector('.problem');
-for (const tab of ['Must fix', 'Needs a human check']) {
+for (const tab of ['Critical', 'Needs a human check']) {
   const t = await p.$(`role=tab[name=/${tab}/]`);
   if (t) await t.click();
   await p.waitForTimeout(300);

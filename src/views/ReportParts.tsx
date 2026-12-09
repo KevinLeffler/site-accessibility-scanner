@@ -190,7 +190,7 @@ export function PagesTable({ report, onPick }: { report: Report; onPick: (url: s
         <table className="data">
           <caption className="sr-only">Pages scanned</caption>
           <thead>
-            <tr><th scope="col">Page</th><th scope="col" className="num-cell">Must fix</th><th scope="col" className="num-cell">High</th><th scope="col" className="num-cell">Medium</th><th scope="col" className="num-cell">Low</th><th scope="col"><span className="sr-only">Action</span></th></tr>
+            <tr><th scope="col">Page</th><th scope="col" className="num-cell">Critical</th><th scope="col" className="num-cell">High</th><th scope="col" className="num-cell">Medium</th><th scope="col" className="num-cell">Low</th><th scope="col"><span className="sr-only">Action</span></th></tr>
           </thead>
           <tbody>
             {rows.slice(0, limit).map((pg) => {

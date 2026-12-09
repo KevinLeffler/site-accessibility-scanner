@@ -69,7 +69,7 @@ export function ScanProgressView() {
           {title} <b>{siteOf(scan.label)}</b>
           {s?.current && !saving && <span className="scanbar-path"> &middot; {shortPath(s.current)}</span>}
         </h1>
-        {f && <span className="scanbar-chip crit">{n(f.critical)} must fix</span>}
+        {f && <span className="scanbar-chip crit">{n(f.critical)} critical</span>}
         {f && <span className="scanbar-chip high">{n(f.serious)} high</span>}
         {scan.canPause && (s?.paused ? (
           <button type="button" className="btn btn-primary" onClick={scan.resume}><Icon name="play" /> Resume</button>
@@ -101,7 +101,7 @@ export function ScanProgressView() {
             <h2>Found so far</h2>
             {f ? (
               <ul className="scanbar-tally">
-                <li><span><i className="scanbar-dot" style={{ background: 'var(--critical)' }} /> Must fix</span><b>{n(f.critical)}</b></li>
+                <li><span><i className="scanbar-dot" style={{ background: 'var(--critical)' }} /> Critical</span><b>{n(f.critical)}</b></li>
                 <li><span><i className="scanbar-dot" style={{ background: 'var(--serious)' }} /> High</span><b>{n(f.serious)}</b></li>
                 <li><span><i className="scanbar-dot" style={{ background: 'var(--moderate)' }} /> Medium</span><b>{n(f.moderate)}</b></li>
                 <li><span><i className="scanbar-dot" style={{ background: 'var(--minor)' }} /> Low</span><b>{n(f.minor)}</b></li>
@@ -116,7 +116,7 @@ export function ScanProgressView() {
                 {s.recent.map((r) => (
                   <li key={r.url}>
                     <span className="mono" title={r.url}>{shortPath(r.url)}</span>
-                    {r.mustFix ? <b className="crit">{n(r.mustFix)} must fix</b> : <span className="faint">{r.total ? n(r.total) + ' other' : 'none'}</span>}
+                    {r.mustFix ? <b className="crit">{n(r.mustFix)} critical</b> : <span className="faint">{r.total ? n(r.total) + ' other' : 'none'}</span>}
                   </li>
                 ))}
               </ul>

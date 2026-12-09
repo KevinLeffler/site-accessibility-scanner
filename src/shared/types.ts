@@ -156,7 +156,7 @@ export const CATEGORY_INFO: Record<Category, { label: string; blurb: string }> =
 };
 
 export const SEVERITY_INFO: Record<Severity, { label: string; rank: number; weight: number }> = {
-  critical: { label: 'Must fix', rank: 0, weight: 14 },
+  critical: { label: 'Critical', rank: 0, weight: 14 },
   serious: { label: 'High', rank: 1, weight: 7 },
   moderate: { label: 'Medium', rank: 2, weight: 3 },
   minor: { label: 'Low', rank: 3, weight: 1 },

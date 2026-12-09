@@ -123,7 +123,7 @@ function ReportBody({ report }: { report: Report }) {
         </div>
         <div className="panel">
           <div className="kpis">
-            <div className="kpi"><div className="n" style={{ color: 'var(--critical)' }}>{count('critical')}</div><div className="l">Must fix</div></div>
+            <div className="kpi"><div className="n" style={{ color: 'var(--critical)' }}>{count('critical')}</div><div className="l">Critical</div></div>
             <div className="kpi"><div className="n" style={{ color: 'var(--serious)' }}>{count('serious')}</div><div className="l">High priority</div></div>
             <div className="kpi"><div className="n" style={{ color: '#ffb4c0' }}>{legal.length}</div><div className="l">WCAG A/AA failure types (legal risk)</div></div>
             <div className="kpi"><div className="n" style={{ color: 'var(--review)' }}>{reviews.length}</div><div className="l">Need a human check</div></div>

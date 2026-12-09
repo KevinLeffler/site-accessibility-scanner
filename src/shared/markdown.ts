@@ -18,7 +18,7 @@ export const FIX_PLAN_FILE = 'ACCESSIBILITY-FIXES.md';
 export function agentPrompt(report: Report): string {
   return [
     `Read ${FIX_PLAN_FILE} in this project. It is an automated scan of ${siteName(report)} for accessibility (${standardText(report.settings)} / ADA) and general website problems.`,
-    'Fix the issues in the order listed, starting with "Must fix" and "High".',
+    'Fix the issues in the order listed, starting with "Critical" and "High".',
     'For each issue, find the template, component or source file that produces the HTML shown (the pages may be built from shared layouts, so fix the shared source once instead of the generated output).',
     'Keep the visual design the same unless a fix needs it (for example colour contrast). Do not delete content to make an error go away.',
     'When done, give me a short list of what you changed, and anything you could not fix or that needs my decision (alt text wording, PDFs, captions).',
@@ -49,7 +49,7 @@ export function toMarkdown(report: Report, opts: FixPlanOptions = {}): string {
   L.push('');
   L.push('You are fixing the source code of the website described below.');
   L.push('');
-  L.push('1. Work top to bottom. Issues are sorted by priority: **Must fix**, **High**, **Medium**, **Low**.');
+  L.push('1. Work top to bottom. Issues are sorted by priority: **Critical**, **High**, **Medium**, **Low**.');
   L.push('2. Each issue lists distinct elements: a CSS selector, an HTML snippet and the pages it is on. Use them to find the template, component or file that produces that HTML. Many sites build pages from shared layouts (header, footer, product card): fix the shared source once.');
   L.push('3. Fix the cause, not the symptom. Do not hide elements, delete content or add `aria-hidden` just to silence a check.');
   L.push('4. Keep the visual design unless the fix needs a change (for example colour contrast). Prefer the smallest change that meets the standard.');
@@ -60,7 +60,7 @@ export function toMarkdown(report: Report, opts: FixPlanOptions = {}): string {
   L.push('');
   L.push('## Summary');
   L.push('');
-  L.push('| Area | Score | Must fix | High | Medium | Low | Needs a check |');
+  L.push('| Area | Score | Critical | High | Medium | Low | Needs a check |');
   L.push('|---|---|---|---|---|---|---|');
   for (const s of scores.filter((x) => x.enabled && cats.has(x.category))) {
     L.push(`| ${s.label} | ${s.score} (${s.grade}) | ${s.counts.critical} | ${s.counts.serious} | ${s.counts.moderate} | ${s.counts.minor} | ${s.review} |`);
