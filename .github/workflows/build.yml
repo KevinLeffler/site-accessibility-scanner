@@ -32,7 +32,9 @@ jobs:
             files: |
               src-tauri/target/release/bundle/nsis/*-setup.exe
               src-tauri/target/release/bundle/nsis/*-setup.exe.sig
-          - os: macos-latest
+          # Intel Mac machine: GitHub often has no Apple-chip machines free, and a
+          # job that waits too long is cancelled. It still builds for both chips.
+          - os: macos-15-intel
             name: mac
             args: --target universal-apple-darwin --bundles app,dmg
             public: |
@@ -107,9 +109,12 @@ jobs:
 
   # Writes latest.json from the signatures above and puts it, with the Mac update
   # bundle, on the "updates" pre-release the app checks.
+  # Runs even when one system failed to build, so the others still get the update.
+  # A system with no build this time is left out of latest.json (it keeps its
+  # current version); rerun the failed build, then this job, to add it.
   update-file:
     needs: build
-    if: github.event_name == 'release'
+    if: always() && github.event_name == 'release' && github.event.release.tag_name != 'updates'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -125,8 +130,10 @@ jobs:
         run: |
           gh release view updates -R "$REPO" > /dev/null 2>&1 || gh release create updates -R "$REPO" --prerelease --latest=false --title "App updates (not a download)" --notes "The app reads this to update itself. To download the app, go to the latest release instead: https://github.com/$REPO/releases/latest"
           mac=$(find built -name '*.app.tar.gz' | head -1)
-          cp "$mac" "mac-update-$TAG.app.tar.gz"
-          gh release upload updates "mac-update-$TAG.app.tar.gz" -R "$REPO" --clobber
+          if [ -n "$mac" ]; then
+            cp "$mac" "mac-update-$TAG.app.tar.gz"
+            gh release upload updates "mac-update-$TAG.app.tar.gz" -R "$REPO" --clobber
+          fi
           gh release view "$TAG" -R "$REPO" --json assets > assets.json
           gh release view updates -R "$REPO" --json assets > update-assets.json
           python3 - <<'PY'
@@ -138,20 +145,26 @@ jobs:
               return hits[0]
           def sig(pattern):
               hits = glob.glob('built/**/' + pattern, recursive=True)
-              assert len(hits) == 1, (pattern, hits)
-              return open(hits[0]).read().strip()
+              assert len(hits) <= 1, (pattern, hits)
+              return open(hits[0]).read().strip() if hits else None
           tag = os.environ['TAG']
-          mac = {'signature': sig('*.app.tar.gz.sig'), 'url': url('mac-update-' + tag + '.app.tar.gz')}
+          platforms = {}
+          s = sig('*-setup.exe.sig')
+          if s: platforms['windows-x86_64'] = {'signature': s, 'url': url('-setup.exe')}
+          s = sig('*.app.tar.gz.sig')
+          if s:
+              mac = {'signature': s, 'url': url('mac-update-' + tag + '.app.tar.gz')}
+              platforms['darwin-x86_64'] = mac
+              platforms['darwin-aarch64'] = mac
+          s = sig('*.AppImage.sig')
+          if s: platforms['linux-x86_64'] = {'signature': s, 'url': url('.AppImage')}
+          assert platforms, 'no system built: keep the old latest.json'
+          print('Left out this time:', [p for p in ('windows-x86_64', 'darwin-aarch64', 'linux-x86_64') if p not in platforms])
           data = {
               'version': tag.lstrip('v'),
               'notes': 'See ' + os.environ['NOTES'],
               'pub_date': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
-              'platforms': {
-                  'windows-x86_64': {'signature': sig('*-setup.exe.sig'), 'url': url('-setup.exe')},
-                  'darwin-x86_64': mac,
-                  'darwin-aarch64': mac,
-                  'linux-x86_64': {'signature': sig('*.AppImage.sig'), 'url': url('.AppImage')},
-              },
+              'platforms': platforms,
           }
           json.dump(data, open('latest.json', 'w'), indent=2)
           print(json.dumps(data, indent=2))
