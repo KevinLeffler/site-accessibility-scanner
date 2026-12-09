@@ -96,7 +96,7 @@ jobs:
           tool=$(ls "/c/Program Files (x86)/Windows Kits/10/bin/"*/x64/signtool.exe | sort -V | tail -1)
           echo "SIGNTOOL_PATH=$(cygpath -w "$tool")" >> "$GITHUB_ENV"
           cat > "$RUNNER_TEMP/sign.json" <<JSON
-          {"bundle":{"windows":{"signCommand":"artifact-signing-cli -e $ENDPOINT -a $ACCOUNT -c $PROFILE -d \"Site Accessibility Scanner\" %1"}}}
+          {"bundle":{"windows":{"signCommand":{"cmd":"artifact-signing-cli","args":["-e","$ENDPOINT","-a","$ACCOUNT","-c","$PROFILE","-d","Site Accessibility Scanner","%1"]}}}}
           JSON
           echo "args=--config $(cygpath -m "$RUNNER_TEMP/sign.json")" >> "$GITHUB_OUTPUT"
           echo "Signing with account $ACCOUNT, profile $PROFILE."
