@@ -117,7 +117,14 @@ jobs:
         if: matrix.name == 'windows' && steps.winsign.outputs.args != ''
         shell: pwsh
         run: |
-          foreach ($f in Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe, src-tauri/target/release/*.exe) {
+          # Check the installer and the app it installs (Tauri signs its own
+          # copy of the app, not the one left in target/release).
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe
+          $inside = Join-Path $env:RUNNER_TEMP 'setup-inside'
+          7z x $setup[0].FullName "-o$inside" -y | Out-Null
+          $app = Get-ChildItem $inside -Recurse -Filter SiteAccessibilityScanner.exe -ErrorAction SilentlyContinue
+          if (-not $app) { Write-Host "::warning::could not unpack the installer to check the app inside it" }
+          foreach ($f in @($setup) + @($app | Where-Object { $_ })) {
             $s = Get-AuthenticodeSignature $f.FullName
             "$($f.Name): $($s.Status) by $($s.SignerCertificate.Subject)"
             if ($s.Status -ne 'Valid') { throw "$($f.Name) is not signed" }
