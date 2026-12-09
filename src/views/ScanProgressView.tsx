@@ -34,6 +34,7 @@ export function ScanProgressView() {
   const scan = useScan();
   const s = scan.stats;
   const barRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const [more, setMore] = useState(() => localStorage.getItem(MORE_KEY) === '1');
   const toggleMore = () => setMore((m) => {
     localStorage.setItem(MORE_KEY, m ? '0' : '1');
@@ -65,7 +66,7 @@ export function ScanProgressView() {
     <section className={'scanbar' + (s?.paused ? ' paused' : '')} ref={barRef} aria-labelledby="scanbar-title">
       <div className="scanbar-top">
         <span className="scanbar-pulse" aria-hidden="true" />
-        <h1 id="scanbar-title" className="scanbar-title">
+        <h1 id="scanbar-title" className="scanbar-title" tabIndex={-1} ref={titleRef}>
           {title} <b>{siteOf(scan.label)}</b>
           {s?.current && !saving && <span className="scanbar-path"> &middot; {shortPath(s.current)}</span>}
         </h1>
@@ -76,7 +77,11 @@ export function ScanProgressView() {
         ) : (
           <button type="button" className="btn" onClick={scan.pause} disabled={saving}><Icon name="pause" /> Pause</button>
         ))}
-        <button type="button" className="btn" onClick={() => { if (confirm('Stop now and build the report from what was checked so far?')) scan.stop(); }} disabled={saving}>
+        <button type="button" className="btn" onClick={() => {
+          if (confirm('Stop now and build the report from what was checked so far?')) scan.stop();
+          // Cancelled: move focus off Stop, so a stray Enter or Space cannot open this box again.
+          else titleRef.current?.focus();
+        }} disabled={saving}>
           <Icon name="stop" /> Stop and see results
         </button>
       </div>

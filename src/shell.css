@@ -74,6 +74,7 @@ body { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .scanbar-pulse { animation: none; } }
 .scanbar-title { flex: 1; min-width: 240px; margin: 0; font-size: 1.05rem; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .scanbar-title b { font-weight: 700; }
+.scanbar-title:focus { outline: none; }
 .scanbar-path { color: var(--muted); font-size: 0.92rem; }
 .scanbar-chip { padding: 3px 10px; border-radius: 99px; font-size: 0.78rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .scanbar-chip.crit { background: rgba(255, 93, 115, 0.15); color: var(--critical); }
