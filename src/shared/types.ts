@@ -136,7 +136,7 @@ export function pageLimitText(s: { maxPages: number }): string {
 }
 
 export function standardText(s: { standard?: string; wcagLevel: string }): string {
-  return s.standard === 'wcag3' ? 'WCAG 3 draft (plus all WCAG 2.2 checks)' : `WCAG 2.2 level ${s.wcagLevel}`;
+  return s.standard === 'wcag3' ? `WCAG 3 draft (plus all WCAG 2.2 checks), target level ${s.wcagLevel || 'AA'}` : `WCAG 2.2 level ${s.wcagLevel}`;
 }
 
 export function speedText(speed?: number): string {

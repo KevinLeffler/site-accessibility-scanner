@@ -126,6 +126,7 @@ export function ScanProgressView() {
             <h2>This scan</h2>
             <dl className="scanbar-facts">
               <dt>Type</dt><dd>{scan.scanType}</dd>
+              {s?.level && <><dt>Standard</dt><dd>{s.level}</dd></>}
               <dt>Start page</dt><dd title={scan.label}>{scan.label}</dd>
               {s?.speed != null && <><dt>Speed</dt><dd>{speedText(s.speed).replace(/ speed$/, '').replace(/^./, (c) => c.toUpperCase())}</dd></>}
               {s?.keyboard && <><dt>Keyboard test</dt><dd>{KEYBOARD_TEXT[s.keyboard]}</dd></>}

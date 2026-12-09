@@ -9,7 +9,7 @@
 import type { LinkInfo, PageResult, Report, ScanSettings, Severity } from '../shared/types';
 import { pageLimit } from '../shared/types';
 import type { Issue } from '../shared/types';
-import { finalizeReport, makeReport, ruleIssue } from '../shared/report';
+import { effectiveSeverity, finalizeReport, makeReport, nodeKey, ruleIssue } from '../shared/report';
 import { NodeInterner, packReport, unpackReport, type PackedReport } from '../shared/pack';
 import { call, isDesktop, type FetchResult, type LinkStatusRow } from '../desktop';
 import { BlockedError, loadEngineSource, KeyboardPlan, scanHtml } from './runner';
@@ -37,13 +37,14 @@ export interface CrawlStats {
   current?: string;
   paused: boolean;
   phase: 'starting' | 'pages' | 'links' | 'saving' | 'done';
-  /** Problems found so far, by how bad they are ("review" = a person must look). */
+  /** Problems found so far: distinct elements by priority, and kinds of "needs a human check". */
   found?: FoundSoFar;
   /** The last few pages checked, newest first. */
   recent?: RecentPage[];
   /** The settings this scan runs with, for the progress screen. */
   speed?: number;
   keyboard?: ScanSettings['keyboard'];
+  level?: string;
 }
 
 export type FoundSoFar = Record<Severity | 'review', number>;
@@ -51,17 +52,31 @@ export interface RecentPage { url: string; mustFix: number; total: number }
 
 const RECENT_PAGES = 5;
 
-/** Adds one page's problems to the running tally and returns its own counts. */
-export function tallyPage(page: PageResult, found: FoundSoFar): { mustFix: number; total: number } {
+/**
+ * Adds one page's problems to the running tally and returns the page's own counts.
+ * Counts distinct elements, as the report does: a header link on every page counts once.
+ */
+export function tallyPage(page: PageResult, found: FoundSoFar, seen: Set<string>, settings: ScanSettings): { mustFix: number; total: number } {
   let mustFix = 0;
   let total = 0;
   for (const i of page.issues) {
-    const n = i.nodes.length || 1;
-    total += n;
-    if (i.kind === 'review') found.review += n;
-    else {
-      found[i.severity] += n;
-      if (i.severity === 'critical') mustFix += n;
+    const sev = effectiveSeverity(i, settings);
+    const nodes = i.nodes.length ? i.nodes : [{ selector: '', html: '' }];
+    total += nodes.length;
+    if (i.kind !== 'review' && sev === 'critical') mustFix += nodes.length;
+    // "Needs a human check" counts kinds of problem, as the report's top box does.
+    if (i.kind === 'review') {
+      if (!seen.has('review|' + i.rule)) {
+        seen.add('review|' + i.rule);
+        found.review++;
+      }
+      continue;
+    }
+    for (const n of nodes) {
+      const k = i.rule + '|' + nodeKey(n);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      found[sev]++;
     }
   }
   return { mustFix, total };
@@ -141,6 +156,7 @@ export class Crawler {
   private linksDone = 0;
   private found: FoundSoFar = { critical: 0, serious: 0, moderate: 0, minor: 0, review: 0 };
   private recent: RecentPage[] = [];
+  private foundKeys = new Set<string>();
   private origin: string;
   private folder: string;
 
@@ -197,11 +213,12 @@ export class Crawler {
       recent: this.recent.slice(),
       speed: this.settings.speed,
       keyboard: this.settings.keyboard ?? 'all',
+      level: (this.settings.standard === 'wcag3' ? 'WCAG 3 draft, aiming for ' : 'WCAG 2.2 ') + (this.settings.wcagLevel || 'AA'),
     };
   }
 
   private notePage(page: PageResult) {
-    const c = tallyPage(page, this.found);
+    const c = tallyPage(page, this.found, this.foundKeys, this.settings);
     this.recent.unshift({ url: page.url, ...c });
     if (this.recent.length > RECENT_PAGES) this.recent.length = RECENT_PAGES;
   }

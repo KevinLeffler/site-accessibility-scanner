@@ -2,7 +2,9 @@ import { DISCLAIMER } from './disclaimer';
 import { DICT_FENCE, dictionaryBlock, siteKey, spellWord } from './dictionary';
 import type { Category, Report, Severity } from './types';
 import { CATEGORY_INFO, SEVERITY_INFO, standardText } from './types';
-import { groupProblems, overallScore, scoreCategories, siteName } from './report';
+import { effectiveSeverity, groupProblems, LEVEL_RANK, overallScore, scoreCategories, siteName, targetLevel as targetOf } from './report';
+
+const targetLevel = (r: Report) => targetOf(r.settings);
 
 export interface FixPlanOptions {
   categories?: Category[];
@@ -11,13 +13,6 @@ export interface FixPlanOptions {
   maxExamples?: number;
 }
 
-/** The WCAG level the owner aims for. AA unless they picked A or AAA. */
-function targetLevel(report: Report): 'A' | 'AA' | 'AAA' {
-  const l = report.settings.wcagLevel;
-  return l === 'A' || l === 'AAA' ? l : 'AA';
-}
-
-const LEVEL_RANK = { A: 1, AA: 2, AAA: 3 } as const;
 
 /** How one problem relates to the owner's target, for the agent. */
 function levelNote(level: 'A' | 'AA' | 'AAA' | undefined, category: Category, target: 'A' | 'AA' | 'AAA'): string {
@@ -232,6 +227,6 @@ export function toCsv(report: Report): string {
   for (const page of report.pages)
     for (const i of page.issues)
       for (const n of i.nodes.length ? i.nodes : [{ selector: '', html: '', note: '' }])
-        rows.push([SEVERITY_INFO[i.severity].label, i.kind, CATEGORY_INFO[i.category].label, i.rule, i.title, i.standards.join('; '), page.url, n.selector, n.html, n.note ?? '']);
+        rows.push([SEVERITY_INFO[effectiveSeverity(i, report.settings)].label, i.kind, CATEGORY_INFO[i.category].label, i.rule, i.title, i.standards.join('; '), page.url, n.selector, n.html, n.note ?? '']);
   return rows.map((r) => r.map((c) => '"' + String(c).replace(/"/g, '""').replace(/\r?\n/g, ' ') + '"').join(',')).join('\r\n');
 }

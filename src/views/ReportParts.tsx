@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Report, Severity } from '../shared/types';
 import { CATEGORY_INFO } from '../shared/types';
-import { groupProblems, overallScore, scoreCategories, siteName, type Problem } from '../shared/report';
+import { effectiveSeverity, groupProblems, overallScore, scoreCategories, siteName, type Problem } from '../shared/report';
 import { toMarkdown } from '../shared/markdown';
 import { listReports, loadReport } from '../scan/store';
 import { dictionaryBlock, parseDictionary } from '../shared/dictionary';
@@ -194,7 +194,7 @@ export function PagesTable({ report, onPick }: { report: Report; onPick: (url: s
           </thead>
           <tbody>
             {rows.slice(0, limit).map((pg) => {
-              const c = (s: Severity) => pg.issues.filter((i) => i.kind === 'violation' && i.severity === s).reduce((n, i) => n + Math.max(1, i.nodes.length), 0);
+              const c = (s: Severity) => pg.issues.filter((i) => i.kind === 'violation' && effectiveSeverity(i, report.settings) === s).reduce((n, i) => n + Math.max(1, i.nodes.length), 0);
               return (
                 <tr key={pg.url}>
                   <td className="url">

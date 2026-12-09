@@ -190,15 +190,17 @@ export function SettingsPanel({ settings, onChange }: { settings: ScanSettings; 
               : 'WCAG 2.2 is what ADA demand letters, settlements and the US Department of Justice point to today. Each problem also shows where it fits in the WCAG 3 draft.'}
           </span>
         </div>
-        {!wcag3 && (
+        {(
           <div>
-            <span className="field-label" id="lvl">Level</span>
+            <span className="field-label" id="lvl">Target level</span>
             <div className="seg" role="group" aria-labelledby="lvl">
               {(['A', 'AA', 'AAA'] as const).map((l) => (
                 <button key={l} type="button" aria-pressed={settings.wcagLevel === l} onClick={() => set('wcagLevel', l)}>{l}</button>
               ))}
             </div>
-            <span className="field-help">AA is the level the law asks for. AAA adds stricter, optional checks.</span>
+            <span className="field-help">{wcag3
+              ? 'WCAG 3 mode runs every check, but the fix plan aims for this level. Problems above it are marked optional (Low). AA is the level ADA letters and settlements point to.'
+              : 'AA is the level ADA letters and settlements point to. AAA adds stricter, optional checks (for example 7:1 text contrast, which often means changing brand colours).'}</span>
           </div>
         )}
         <div className="field">

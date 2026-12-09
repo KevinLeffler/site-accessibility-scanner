@@ -147,6 +147,18 @@ export interface Problem {
   count: number;
 }
 
+/** The WCAG level the owner aims for (Scan options). AA unless they picked A or AAA. */
+export function targetLevel(s: { wcagLevel?: string }): 'A' | 'AA' | 'AAA' {
+  return s.wcagLevel === 'A' || s.wcagLevel === 'AAA' ? s.wcagLevel : 'AA';
+}
+
+export const LEVEL_RANK = { A: 1, AA: 2, AAA: 3 } as const;
+
+/** A problem only above the owner's target level (e.g. AAA when aiming for AA) is optional, so it counts as Low. */
+export function effectiveSeverity(i: { severity: Severity; wcagLevel?: 'A' | 'AA' | 'AAA' }, s: { wcagLevel?: string }): Severity {
+  return i.wcagLevel && LEVEL_RANK[i.wcagLevel] > LEVEL_RANK[targetLevel(s)] ? 'minor' : i.severity;
+}
+
 export function nodeKey(n: IssueNode): string {
   return n.selector + '\u0001' + n.html + '\u0001' + (n.note ?? '');
 }
@@ -156,7 +168,8 @@ export function groupProblems(report: Report): Problem[] {
   const pageIdx = new Map<string, Map<string, { url: string; nodes: IssueNode[] }>>();
   const elIdx = new Map<string, Map<string, ProblemElement>>();
   for (const page of report.pages) {
-    for (const issue of page.issues) {
+    for (const raw of page.issues) {
+      const issue = { ...raw, severity: effectiveSeverity(raw, report.settings) };
       const key = issue.rule + '|' + issue.kind;
       let p = map.get(key);
       if (!p) {
