@@ -139,6 +139,21 @@ async fn save_text_as(window: tauri::Window, name: String, content: String) -> R
     Ok(Some(path.display().to_string()))
 }
 
+/// "Choose a folder" box, then writes the files into it. Returns the folder, or None if cancelled.
+#[tauri::command]
+async fn save_files_to_folder(window: tauri::Window, files: Vec<sched::OutFile>) -> Result<Option<String>, String> {
+    let picked = window.dialog().file().set_title("Choose your website's project folder").blocking_pick_folder();
+    let Some(dir) = picked.and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    for f in &files {
+        let name: String = f.name.chars().filter(|c| !matches!(c, '/' | '\\' | ':')).collect();
+        if name.is_empty() || name.starts_with('.') {
+            return Err("Bad file name.".into());
+        }
+        std::fs::write(dir.join(name), &f.content).map_err(|e| e.to_string())?;
+    }
+    Ok(Some(dir.display().to_string()))
+}
+
 /// "Open" box for a saved report file.
 #[tauri::command]
 async fn open_text_file(window: tauri::Window) -> Result<Option<String>, String> {
@@ -265,6 +280,7 @@ fn main() {
             open_url,
             save_text_as,
             open_text_file,
+            save_files_to_folder,
             email_settings_load,
             email_settings_save,
             email_send,

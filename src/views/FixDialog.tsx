@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Category, Report, Severity } from '../shared/types';
 import { CATEGORY_INFO, SEVERITY_INFO } from '../shared/types';
-import { agentPrompt, FIX_PLAN_FILE, toMarkdown } from '../shared/markdown';
-import { CopyButton, Icon, saveFile } from '../ui/common';
+import { agentPrompt, FIX_PLAN_FILE, FULL_LIST_FILE, planCut, toFullList, toMarkdown } from '../shared/markdown';
+import { CopyButton, Icon, saveFile, saveFiles, useToast } from '../ui/common';
 
 export function FixDialog({ report, onClose }: { report: Report; onClose: () => void }) {
   const [cats, setCats] = useState<Category[]>(report.settings.categories);
@@ -10,7 +10,24 @@ export function FixDialog({ report, onClose }: { report: Report; onClose: () => 
   const [review, setReview] = useState(true);
   const box = useRef<HTMLDivElement>(null);
   const opener = useRef<Element | null>(document.activeElement);
-  const md = () => toMarkdown(report, { categories: cats, minSeverity: minSev, includeReview: review });
+  const toast = useToast();
+  const opts = { categories: cats, minSeverity: minSev, includeReview: review };
+  // Problems with more places than the plan can show. Then the plan alone is not
+  // enough and the agent needs the full list file too.
+  const cut = useMemo(() => planCut(report, opts), [report, cats, minSev, review]); // eslint-disable-line react-hooks/exhaustive-deps
+  const md = () => toMarkdown(report, { ...opts, fullList: cut > 0 });
+
+  async function savePackage() {
+    try {
+      const where = await saveFiles([
+        { name: FIX_PLAN_FILE, content: md(), type: 'text/markdown' },
+        { name: FULL_LIST_FILE, content: toFullList(report, opts), type: 'application/json' },
+      ]);
+      if (where) toast(`Saved 2 files in ${where}`);
+    } catch (e) {
+      toast('Could not save the files: ' + String(e));
+    }
+  }
 
   useEffect(() => {
     box.current?.querySelector<HTMLElement>('h2')?.focus();
@@ -46,7 +63,7 @@ export function FixDialog({ report, onClose }: { report: Report; onClose: () => 
           <span className="n">1</span>
           <div className="stack">
             <div>
-              <b>Download the fix plan</b>
+              <b>{cut > 0 ? 'Save the fix package' : 'Download the fix plan'}</b>
               <p className="muted" style={{ margin: 0 }}>A plain-text list of every problem, where it is, and how to fix it, written for a coding agent.</p>
             </div>
             <details className="settings">
@@ -71,18 +88,41 @@ export function FixDialog({ report, onClose }: { report: Report; onClose: () => 
                 </div>
               </div>
             </details>
-            <div className="row">
-              <button className="btn btn-primary" type="button" onClick={() => void saveFile(FIX_PLAN_FILE, md(), 'text/markdown')} disabled={!cats.length}><Icon name="download" /> Download {FIX_PLAN_FILE}</button>
-              <CopyButton text={md} label="Or copy the whole plan" done="Fix plan copied" className="btn" />
-            </div>
+            {cut > 0 ? (
+              <>
+                <div className="callout plan-big">
+                  <p><b>This plan is too big to copy.</b> {cut} problem{cut === 1 ? ' has' : 's have'} more places than the plan can show. Save the fix package instead: the plan, plus a second file that lists every place. Your coding agent needs both.</p>
+                </div>
+                <div className="row">
+                  <button className="btn btn-primary" type="button" onClick={() => void savePackage()} disabled={!cats.length}><Icon name="download" /> Save fix package (2 files)</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="muted plan-complete" style={{ margin: 0 }}>This plan is complete: it has every place the scan found.</p>
+                <div className="row">
+                  <button className="btn btn-primary" type="button" onClick={() => void saveFile(FIX_PLAN_FILE, md(), 'text/markdown')} disabled={!cats.length}><Icon name="download" /> Download {FIX_PLAN_FILE}</button>
+                  <CopyButton text={md} label="Or copy the whole plan" done="Fix plan copied" className="btn" />
+                </div>
+              </>
+            )}
           </div>
         </div>
 
         <div className="step-card">
           <span className="n">2</span>
           <div>
-            <b>Put the file in your website's project folder</b>
-            <p className="muted" style={{ margin: 0 }}>The folder your coding agent works in, next to your site's code. No project folder? Paste the copied plan straight into the agent's chat instead.</p>
+            {cut > 0 ? (
+              <>
+                <b>Put both files in your website's project folder</b>
+                <p className="muted" style={{ margin: 0 }}>The folder your coding agent works in, next to your site's code. Save them straight there in step 1. The agent reads the second file in parts, so it must work in that folder, not only in a chat.</p>
+              </>
+            ) : (
+              <>
+                <b>Put the file in your website's project folder</b>
+                <p className="muted" style={{ margin: 0 }}>The folder your coding agent works in, next to your site's code. No project folder? Paste the copied plan straight into the agent's chat instead.</p>
+              </>
+            )}
           </div>
         </div>
 
@@ -92,9 +132,9 @@ export function FixDialog({ report, onClose }: { report: Report; onClose: () => 
             <div>
               <b>Paste this into your coding agent</b>
             </div>
-            <div className="prompt-box" tabIndex={0} aria-label="Prompt for the coding agent">{agentPrompt(report)}</div>
+            <div className="prompt-box" tabIndex={0} aria-label="Prompt for the coding agent">{agentPrompt(report, cut > 0)}</div>
             <div className="row">
-              <CopyButton text={() => agentPrompt(report)} label="Copy prompt" done="Prompt copied" className="btn btn-primary" />
+              <CopyButton text={() => agentPrompt(report, cut > 0)} label="Copy prompt" done="Prompt copied" className="btn btn-primary" />
             </div>
           </div>
         </div>

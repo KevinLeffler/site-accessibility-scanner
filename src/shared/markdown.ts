@@ -11,6 +11,79 @@ export interface FixPlanOptions {
   minSeverity?: Severity;
   includeReview?: boolean;
   maxExamples?: number;
+  /** The plan goes out with the full list file (FULL_LIST_FILE) next to it. */
+  fullList?: boolean;
+}
+
+/** Places shown in full per problem in the plan. Review items show fewer. */
+const MAX_EXAMPLES = 8;
+const MAX_REVIEW_EXAMPLES = 5;
+
+/** The problems a plan covers with these options, in plan order and numbered. */
+function planProblems(report: Report, opts: FixPlanOptions) {
+  const minRank = SEVERITY_INFO[opts.minSeverity ?? 'minor'].rank;
+  const cats = new Set(opts.categories ?? report.settings.categories);
+  const all = groupProblems(report);
+  const problems = all.filter((p) => cats.has(p.category) && SEVERITY_INFO[p.severity].rank <= minRank);
+  const fixes = problems.filter((p) => p.kind === 'violation');
+  const reviews = opts.includeReview === false ? [] : problems.filter((p) => p.kind === 'review');
+  const max = opts.maxExamples ?? MAX_EXAMPLES;
+  const ordered = [
+    ...byLevel(fixes).flatMap((g) => g.items).map((p) => ({ p, max })),
+    ...reviews.map((p) => ({ p, max: Math.min(max, MAX_REVIEW_EXAMPLES) })),
+  ].map((x, i) => ({ ...x, n: i + 1 }));
+  return { all, cats, problems, fixes, reviews, ordered };
+}
+
+/** How many problems have more places than the plan can show. 0 means the plan alone is complete. */
+export function planCut(report: Report, opts: FixPlanOptions = {}): number {
+  return planProblems(report, opts).ordered.filter(({ p, max }) => p.elements.length > max).length;
+}
+
+/** The second file of the fix package: every place of every problem in the plan. */
+export const FULL_LIST_FILE = 'ACCESSIBILITY-FIXES-ALL.json';
+
+/**
+ * Every place of every problem, for the coding agent. One place per line, so an
+ * agent can read it in parts and search it. Numbers match the fix plan.
+ */
+export function toFullList(report: Report, opts: FixPlanOptions = {}): string {
+  const { ordered } = planProblems(report, opts);
+  const J = JSON.stringify;
+  const out: string[] = [];
+  out.push('{');
+  out.push(`"about": ${J(`Every place each problem was found on ${siteName(report)}. Goes with ${FIX_PLAN_FILE}: the problem numbers match. Each place is one line.`)},`);
+  out.push(`"created": ${J(report.createdAt)},`);
+  out.push('"problems": [');
+  ordered.forEach(({ p, n }, i) => {
+    const head = {
+      n,
+      title: p.title,
+      rule: p.rule,
+      priority: SEVERITY_INFO[p.severity].label,
+      wcagLevel: p.wcagLevel ?? null,
+      type: p.kind === 'review' ? 'needs manual review' : 'fix',
+      howToFix: p.fix,
+      placeCount: p.elements.length,
+    };
+    out.push(J(head).slice(0, -1) + ', "places": [');
+    p.elements.forEach((el, k) => {
+      const many = el.pages.length > 20;
+      const place = {
+        selector: el.node.selector,
+        html: el.node.html,
+        ...(el.node.note ? { note: el.node.note } : {}),
+        pageCount: el.pages.length,
+        pages: many ? el.pages.slice(0, 5) : el.pages,
+        ...(many ? { sharedTemplate: true } : {}),
+      };
+      out.push(J(place) + (k < p.elements.length - 1 ? ',' : ''));
+    });
+    out.push(']}' + (i < ordered.length - 1 ? ',' : ''));
+  });
+  out.push(']');
+  out.push('}');
+  return out.join('\n') + '\n';
 }
 
 
@@ -25,9 +98,9 @@ function levelNote(level: 'A' | 'AA' | 'AAA' | undefined, category: Category, ta
 export const FIX_PLAN_FILE = 'ACCESSIBILITY-FIXES.md';
 
 /** Short prompt to paste into Claude Code (or another coding agent). */
-export function agentPrompt(report: Report): string {
+export function agentPrompt(report: Report, fullList = false): string {
   return [
-    `Read ${FIX_PLAN_FILE} in this project. It is an automated scan of ${siteName(report)} for accessibility (${standardText(report.settings)} / ADA) and general website problems.`,
+    `Read ${FIX_PLAN_FILE} in this project.${fullList ? ` It shows a few examples per problem; ${FULL_LIST_FILE} next to it lists every place. Work through every place in that file, not only the examples.` : ''} The plan is an automated scan of ${siteName(report)} for accessibility (${standardText(report.settings)} / ADA) and general website problems.`,
     'For each issue, find the template, component or source file that produces the HTML shown (the pages may be built from shared layouts, so fix the shared source once instead of the generated output).',
     `Each issue says its WCAG level: A (the minimum), AA (the usual legal target: ADA settlements and US rules use WCAG 2.1 AA), AAA (extra) or best practice. My main target is level ${targetLevel(report)}, but the whole list is in scope: every problem fixed lowers the error count.`,
     'Work in two passes. Pass 1: make every fix a visitor cannot see, at every level, without asking (labels, alt text, ARIA, page language, link and code fixes). Work from "Critical" down.',
@@ -39,16 +112,9 @@ export function agentPrompt(report: Report): string {
 }
 
 export function toMarkdown(report: Report, opts: FixPlanOptions = {}): string {
-  const maxExamples = opts.maxExamples ?? 8;
-  const minRank = SEVERITY_INFO[opts.minSeverity ?? 'minor'].rank;
-  const cats = new Set(opts.categories ?? report.settings.categories);
-  const all = groupProblems(report);
+  const { all, cats, problems, fixes, reviews, ordered } = planProblems(report, opts);
   const scores = scoreCategories(report, all);
-  const problems = all.filter(
-    (p) => cats.has(p.category) && SEVERITY_INFO[p.severity].rank <= minRank,
-  );
-  const fixes = problems.filter((p) => p.kind === 'violation');
-  const reviews = opts.includeReview === false ? [] : problems.filter((p) => p.kind === 'review');
+  const full = !!opts.fullList;
   const okPages = report.pages.filter((p) => !p.error);
   const failed = report.pages.filter((p) => p.error);
   const L: string[] = [];
@@ -72,7 +138,8 @@ export function toMarkdown(report: Report, opts: FixPlanOptions = {}): string {
   L.push('5. For alt text, describe what the image shows or does. If an image is only decoration, use `alt=""`. If you cannot tell what an image shows, write a TODO and list it for the owner.');
   L.push('6. Items under **Needs manual review** cannot be confirmed by a tool. Make a sensible fix where possible and list the rest for the owner.');
   L.push('7. When finished, summarise what you changed and what is left. The owner will re-scan to confirm.');
-  if (problems.some((p) => p.rule === 'use-spelling')) L.push('8. Spelling: see the **Spelling** section near the end. Typo fixes change what visitors read, so list the real typos and ask the owner before fixing them; hand correct words back to the owner in the dictionary block it describes.');
+  if (full) L.push(`8. **This plan shows up to ${MAX_EXAMPLES} places per problem.** \`${FULL_LIST_FILE}\`, next to this file, lists every place, one per line, with the same problem numbers. Where a problem says "more in the full list", work through all its places in that file.`);
+  if (problems.some((p) => p.rule === 'use-spelling')) L.push(`${full ? 9 : 8}. Spelling: see the **Spelling** section near the end. Typo fixes change what visitors read, so list the real typos and ask the owner before fixing them; hand correct words back to the owner in the dictionary block it describes.`);
   L.push('');
   L.push('## WCAG levels');
   L.push('');
@@ -106,14 +173,14 @@ export function toMarkdown(report: Report, opts: FixPlanOptions = {}): string {
     L.push('');
     L.push('Grouped by WCAG level. Inside each group, highest priority first. A level-AAA problem can still be High priority: the level says how strict the rule is, the priority says how much it hurts visitors.');
     L.push('');
-    let n = 0;
+    const num = new Map(ordered.map((o) => [o.p, o]));
     for (const g of byLevel(fixes)) {
       const mine = (g.id === 'A' || g.id === 'AA' || g.id === 'AAA') && LEVEL_RANK[g.id] <= LEVEL_RANK[target];
       L.push(`### ${g.title} (${g.items.length})${mine ? ": part of the owner's target" : ''}`);
       L.push('');
       L.push(g.blurb);
       L.push('');
-      for (const p of g.items) L.push(...problemBlock(p, ++n, maxExamples));
+      for (const p of g.items) L.push(...problemBlock(p, num.get(p)!.n, num.get(p)!.max));
     }
   }
   if (reviews.length) {
@@ -121,9 +188,7 @@ export function toMarkdown(report: Report, opts: FixPlanOptions = {}): string {
     L.push('');
     L.push('A tool cannot decide these on its own. Look at each one; fix it if it is a real problem.');
     L.push('');
-    reviews.forEach((p, i) => {
-      L.push(...problemBlock(p, fixes.length + i + 1, Math.min(maxExamples, 5)));
-    });
+    for (const o of ordered.slice(fixes.length)) L.push(...problemBlock(o.p, o.n, o.max));
   }
   const spell = problems.find((p) => p.rule === 'use-spelling');
   if (spell) L.push(...spellingSection(spell));
@@ -146,7 +211,11 @@ export function toMarkdown(report: Report, opts: FixPlanOptions = {}): string {
   }
   L.push('**No guarantee.** ' + DISCLAIMER);
   L.push('');
-  L.push('Machine-readable data: export the JSON report from Site Accessibility Scanner for the full element list.');
+  L.push(full
+    ? `Every place of every problem: \`${FULL_LIST_FILE}\`.`
+    : ordered.some(({ p, max }) => p.elements.length > max)
+      ? `Some problems have more places than this plan shows. For every place, save the "fix package" in Site Accessibility Scanner (Fix with AI): it adds \`${FULL_LIST_FILE}\`.`
+      : 'This plan lists every place the scan found.');
   L.push('');
   return L.join('\n');
 
@@ -226,7 +295,7 @@ export function toMarkdown(report: Report, opts: FixPlanOptions = {}): string {
     if (p.elements.length > els.length) {
       const rest = p.elements.slice(els.length);
       const restPages = new Set(rest.flatMap((e) => e.pages));
-      B.push(`...and ${rest.length} more distinct element${rest.length === 1 ? '' : 's'} on ${restPages.size} page${restPages.size === 1 ? '' : 's'}, all the same kind of problem. Examples: ${[...restPages].slice(0, 10).join(', ')}${restPages.size > 10 ? ', ...' : ''}. The JSON report lists every one.`);
+      B.push(`...and ${rest.length} more distinct element${rest.length === 1 ? '' : 's'} on ${restPages.size} page${restPages.size === 1 ? '' : 's'}, all the same kind of problem. Examples: ${[...restPages].slice(0, 10).join(', ')}${restPages.size > 10 ? ', ...' : ''}. ${full ? `More in the full list: every place is under problem ${n} in \`${FULL_LIST_FILE}\`.` : `The fix package (\`${FULL_LIST_FILE}\`) lists every one.`}`);
       B.push('');
     }
     return B;

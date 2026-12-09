@@ -29,7 +29,7 @@ function load(): Promise<Checker | null> {
   return checker;
 }
 
-// Word endings the dictionary does not always list ("bouldering", "responders").
+// Word endings the dictionary does not always list ("gardening", "responders").
 const ENDINGS = ['ings', 'ing', 'ers', 'er', 'ed', 'es', 's', 'ly', 'ness', 'able', 'ment', 'ments'];
 
 /**

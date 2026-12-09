@@ -6,7 +6,7 @@ import { Crawler, loadCheckpoint, normalizeUrl, SCOPE_LABEL, type CrawlCheckpoin
 import { BlockedError, type ScanProgress } from './runner';
 import { listReports, loadReport, loadSettings, reportFileText, saveReport, saveSettings } from './store';
 import { call, isDesktop, type EmailSettings, type LaunchJob } from '../desktop';
-import { toMarkdown, FIX_PLAN_FILE } from '../shared/markdown';
+import { toMarkdown, toFullList, planCut, FIX_PLAN_FILE, FULL_LIST_FILE } from '../shared/markdown';
 import { compareReports, notifyContent } from '../shared/notify';
 import { siteName } from '../shared/report';
 import { go } from '../ui/common';
@@ -203,7 +203,9 @@ async function finishScheduled(report: Report, job: LaunchJob) {
     const prevSummary = (await listReports()).find((s) => s.site === site && s.id !== report.id && s.createdAt < report.createdAt);
     const before = prevSummary ? await loadReport(prevSummary.id) : null;
     const msg = notifyContent(report, compareReports(report, before));
-    const md = toMarkdown(report);
+    const full = planCut(report) > 0;
+    const md = toMarkdown(report, { fullList: full });
+    const fullList = full ? [{ name: FULL_LIST_FILE, content: toFullList(report) }] : [];
     const json = reportFileText(report);
     const stamp = report.createdAt.slice(0, 16).replace(/[:T]/g, '-');
     await call('write_outputs', {
@@ -211,6 +213,7 @@ async function finishScheduled(report: Report, job: LaunchJob) {
       site,
       files: [
         { name: FIX_PLAN_FILE, content: md },
+        ...fullList,
         { name: `report-${stamp}.json`, content: json },
         { name: 'summary.txt', content: msg.text },
       ],
@@ -220,7 +223,7 @@ async function finishScheduled(report: Report, job: LaunchJob) {
     if (job.email && settings.host && settings.to) {
       await call('email_send', {
         settings, subject: msg.subject, html: msg.html, text: msg.text,
-        files: [{ name: FIX_PLAN_FILE, content: md }, { name: `report-${site}.json`, content: json }],
+        files: [{ name: FIX_PLAN_FILE, content: md }, ...fullList, { name: `report-${site}.json`, content: json }],
       }).then(() => log('email sent'), (e) => log('email failed: ' + e));
     }
     if (settings.webhook) await call('webhook_send', { url: settings.webhook, text: msg.chat }).then(() => log('chat sent'), (e) => log('chat failed: ' + e));

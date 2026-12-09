@@ -3,8 +3,8 @@
 //
 //   ```site-dictionary
 //   # site: example.com
-//   bouldering
-//   belayer
+//   examplebrand
+//   tradeword
 //   ```
 
 import type { IssueNode } from './types';

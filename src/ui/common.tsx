@@ -62,6 +62,14 @@ export async function saveFile(name: string, text: string, type = 'text/plain'):
   return true;
 }
 
+/** Desktop: "Choose a folder" box, then writes every file there. Browser: one download
+ *  per file. Returns the folder (desktop), '' (browser) or null if cancelled. */
+export async function saveFiles(files: { name: string; content: string; type?: string }[]): Promise<string | null> {
+  if (isDesktop) return call<string | null>('save_files_to_folder', { files: files.map(({ name, content }) => ({ name, content })) });
+  for (const f of files) downloadText(f.name, f.content, f.type);
+  return '';
+}
+
 export async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);

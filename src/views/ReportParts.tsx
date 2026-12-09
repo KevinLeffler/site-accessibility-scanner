@@ -154,7 +154,7 @@ export function SiteDictionary({ site, open }: { site: string; open?: boolean })
     <>
       <p className="muted">Paste a list from your AI coding agent (or type words), one per line. A block that starts with <code>```site-dictionary</code> works as is.</p>
       <label htmlFor={'dict-paste-' + site} className="sr-only">Words to add to the dictionary for {site}</label>
-      <textarea id={'dict-paste-' + site} rows={6} style={{ width: '100%' }} value={paste} onChange={(e) => { setPaste(e.target.value); setPasteMsg(''); }} placeholder={'bouldering\nbelayer\nquickdraws'} />
+      <textarea id={'dict-paste-' + site} rows={6} style={{ width: '100%' }} value={paste} onChange={(e) => { setPaste(e.target.value); setPasteMsg(''); }} placeholder={'One word per line: your brand, product names, words from your trade.'} />
       <div className="row" style={{ marginTop: 6 }}>
         <button type="button" className="btn btn-sm" onClick={addPasted} disabled={!paste.trim()}>Add these words</button>
         <span role="status" className="muted">{pasteMsg}</span>
