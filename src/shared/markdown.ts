@@ -20,7 +20,8 @@ export function agentPrompt(report: Report): string {
     `Read ${FIX_PLAN_FILE} in this project. It is an automated scan of ${siteName(report)} for accessibility (${standardText(report.settings)} / ADA) and general website problems.`,
     'Fix the issues in the order listed, starting with "Critical" and "High".',
     'For each issue, find the template, component or source file that produces the HTML shown (the pages may be built from shared layouts, so fix the shared source once instead of the generated output).',
-    'Keep the visual design the same unless a fix needs it (for example colour contrast). Do not delete content to make an error go away.',
+    'Ask me before making any change a visitor could see (colours, sizes, layout, wording, images, new or removed content). Tell me what you want to change and why, and wait for my yes. Changes visitors cannot see (labels, alt text for screen readers, ARIA, page language, code fixes) you can make without asking.',
+    'Do not delete content to make an error go away.',
     'When done, give me a short list of what you changed, and anything you could not fix or that needs my decision (alt text wording, PDFs, captions).',
   ].join('\n');
 }
@@ -52,11 +53,11 @@ export function toMarkdown(report: Report, opts: FixPlanOptions = {}): string {
   L.push('1. Work top to bottom. Issues are sorted by priority: **Critical**, **High**, **Medium**, **Low**.');
   L.push('2. Each issue lists distinct elements: a CSS selector, an HTML snippet and the pages it is on. Use them to find the template, component or file that produces that HTML. Many sites build pages from shared layouts (header, footer, product card): fix the shared source once.');
   L.push('3. Fix the cause, not the symptom. Do not hide elements, delete content or add `aria-hidden` just to silence a check.');
-  L.push('4. Keep the visual design unless the fix needs a change (for example colour contrast). Prefer the smallest change that meets the standard.');
+  L.push('4. **Ask the owner before any change a visitor could see** (colours, font sizes, spacing, layout, wording, images, adding or removing content). Say what you want to change and why, then wait for a yes. Changes visitors cannot see (form labels, alt text, ARIA, page language, code and link fixes) can be made without asking. Prefer the smallest change that meets the standard.');
   L.push('5. For alt text, describe what the image shows or does. If an image is only decoration, use `alt=""`. If you cannot tell what an image shows, write a TODO and list it for the owner.');
   L.push('6. Items under **Needs a human check** cannot be confirmed by a tool. Make a sensible fix where possible and list the rest for the owner.');
   L.push('7. When finished, summarise what you changed and what is left. The owner will re-scan to confirm.');
-  if (reviews.some((p) => p.rule === 'use-spelling')) L.push('8. Spelling: see the **Spelling** section near the end. Fix real typos; hand correct words back to the owner in the dictionary block it describes.');
+  if (reviews.some((p) => p.rule === 'use-spelling')) L.push('8. Spelling: see the **Spelling** section near the end. Typo fixes change what visitors read, so list the real typos and ask the owner before fixing them; hand correct words back to the owner in the dictionary block it describes.');
   L.push('');
   L.push('## Summary');
   L.push('');
@@ -133,7 +134,7 @@ export function toMarkdown(report: Report, opts: FixPlanOptions = {}): string {
     S.push('The spelling check flagged these words. Many will be names, brands or trade words that are spelled right.');
     S.push('');
     S.push('1. For each word, decide: a real mistake, or spelled right for this site.');
-    S.push('2. Fix real mistakes in the site source (every page it is on). Do not change brand names, product names, people\'s names or trade terms.');
+    S.push('2. Show the owner the real mistakes and your corrections, and wait for a yes. Then fix them in the site source (every page it is on). Do not change brand names, product names, people\'s names or trade terms.');
     S.push(`3. When you are done, tell the owner which words are spelled right and should be added to the scanner's dictionary for ${site}. Give them as ONE fenced block in exactly this format, one lowercase word per line, nothing else inside it:`);
     S.push('');
     S.push('````');
