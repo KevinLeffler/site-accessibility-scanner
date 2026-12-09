@@ -28,7 +28,7 @@ const MAX_KINDS = 12;
 /** A style-file finding's note is "<file address>, line <n>: <what is wrong>". */
 const CSS_NOTE = /^(https?:\/\/\S+?), line (\d+): ([\s\S]*)$/;
 /** A frame the scan lists: its note starts "From <host>" (see movingAndEmbedded in the engine). */
-const FRAME_NOTE = /^From ([^\s(:]+)/;
+const FRAME_NOTE = /^From (\[[^\]]+\]|[^\s(:.]+(?:\.[^\s(:.]+)*)/;
 /** A problem found inside such a frame: its note starts with frameMark(host). */
 const FRAME_FINDING = /^In the tool from (\S+) \(another company's code\)/;
 
@@ -102,7 +102,8 @@ function foundInside(report: Report, host: string): { title: string; standard: s
       for (const n of i.nodes) {
         if (frameHostOf(n.note) !== host) continue;
         const k = kinds.get(i.rule) ?? kinds.set(i.rule, { title: i.title, standard: i.standards.find((s) => s.startsWith('WCAG 2')) ?? '', places: new Set(), example: n.html.trim().slice(0, 140) }).get(i.rule)!;
-        k.places.add(n.selector + '\u0001' + n.html);
+        // One place in the tool is one place, on however many of the site's pages the tool sits.
+        k.places.add((n.selector.split(' >> ')[1] ?? n.selector) + '\u0001' + n.html);
       }
   return [...kinds.values()].map((k) => ({ title: k.title, standard: k.standard, places: k.places.size, example: k.example })).sort((a, b) => b.places - a.places);
 }

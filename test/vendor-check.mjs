@@ -76,12 +76,16 @@ want(/^Subject: Code mistakes in your style file \(used on shop\.localhost:8845\
 const inTool = all.filter((l) => l.includes(TOOL));
 want(inTool.some((l) => l.startsWith('button-name | violation')) && inTool.some((l) => l.startsWith('image-alt | violation')), 'the scan looked inside the booking tool: the button with no name and the picture with no text are problems', inTool);
 want(!inTool.some((l) => /^(document-title|landmark-one-main|page-has-heading-one|region|bypass) /.test(l)), 'rules about a whole page are not used on a tool in a frame', inTool);
+want(!all.some((l) => l.includes('in-hidden') || l.includes('chat-spinner')) && inTool.filter((l) => l.startsWith('image-alt')).length === 2, // the booking tool's picture, once for each of the two pages that show the tool
+  'a frame nobody sees is not opened, and a tool that builds itself with scripts is not judged', all.filter((l) => l.startsWith('image-alt')));
+const byHand = findings(report, 'a11y-frame-not-checked');
+want(byHand.length === 3 && byHand.some((l) => /bookings-vendor.*The scan opened it and found 2 problems/.test(l)) && byHand.some((l) => /chat-vendor.*builds itself with scripts/.test(l)), 'the "check it by hand" list says what the scan did with each tool', byHand);
 const where = findings(report, 'button-name');
 const titles = ['button-name', 'image-alt'].map((r) => report.pages.flatMap((pg) => pg.issues).find((i) => i.rule === r)?.title ?? 'missing ' + r);
-want(where.length === 1 && where[0].startsWith(`http://shop.localhost:${SITE}/ | violation | `) && /iframe >> .bk-next/.test(where[0]), 'the finding sits on the page that shows the tool, and points into the frame', where);
+want(where.length === 2 && where[1].includes('menu.html') && where[0].startsWith(`http://shop.localhost:${SITE}/ | violation | `) && where[0].includes(' >> .bk-next') && where[0].includes('iframe'), 'the finding sits on each page that shows the tool, and points into the frame', where);
 want(extra.button.tag === "Another company's code" && extra.button.buttons === 1, 'that finding is labelled, and has the email for the tool company', extra.button);
-want(/^Subject: Accessibility problems in your tool on shop\.localhost:8845/.test(extra.button.text) && /found 2 accessibility problems/.test(extra.button.text) && titles.every((t) => extra.button.text.includes(t)), 'the email lists what was found inside the tool', extra.button.text);
-want(extra.frame.buttons === 1 && /bookings-vendor\.localhost/.test(extra.frame.box) && /2 problems found inside its tool/.test(extra.frame.box), 'the "check this tool by hand" note stays, with the same email', extra.frame.box);
+want(/^Subject: Accessibility problems in your tool on shop\.localhost:8845/.test(extra.button.text) && /found 2 accessibility problems/.test(extra.button.text) && titles.every((t) => extra.button.text.includes(t)), 'the email lists what was found inside the tool, once, though two pages show the tool', extra.button.text);
+want(extra.frame.buttons === 2 && /bookings-vendor\.localhost/.test(extra.frame.box) && /2 problems found inside its tool/.test(extra.frame.box), 'the "check this tool by hand" note stays, with the same email', extra.frame.box);
 want(/WCAG 2\.2 level AA/.test(extra.frame.text) && extra.frame.text.includes(`http://shop.localhost:${SITE}/`), 'the email asks for the accessibility report and names the page', extra.frame.text);
 
 await done();

@@ -1,3 +1,4 @@
+import { frameHostOf } from './vendor';
 import { DISCLAIMER } from './disclaimer';
 import { DICT_FENCE, dictionaryBlock, siteKey, spellWord } from './dictionary';
 import type { Category, Report, Severity } from './types';
@@ -140,10 +141,10 @@ export function toMarkdown(report: Report, opts: FixPlanOptions = {}): string {
   L.push('   - **Check after every visible change.** Look at the changed pages on a wide screen and on a phone, and compare them with before. If the page looks unbalanced or broken (a big empty area, text no longer lined up with headings or images, things overlapping or cut off), fix it or undo it, and tell the owner.');
   L.push('5. For alt text, describe what the image shows or does. If an image is only decoration, use `alt=""`. If you cannot tell what an image shows, write a TODO and list it for the owner.');
   L.push('6. Items under **Needs manual review** cannot be confirmed by a tool. Make a sensible fix where possible and list the rest for the owner.');
-  L.push("   - Items about **another company's** style file or tool are not in this site's code. Change nothing for them. Tell the owner: the report in the app has a ready-made email for each company.");
-  L.push('7. When finished, summarise what you changed and what is left. The owner will re-scan to confirm.');
-  if (full) L.push(`8. **This plan shows up to ${MAX_EXAMPLES} places per problem.** \`${FULL_LIST_FILE}\`, next to this file, lists every place, one per line, with the same problem numbers. Where a problem says "more in the full list", work through all its places in that file.`);
-  if (problems.some((p) => p.rule === 'use-spelling')) L.push(`${full ? 9 : 8}. Spelling: see the **Spelling** section near the end. Typo fixes change what visitors read, so list the real typos and ask the owner before fixing them; hand correct words back to the owner in the dictionary block it describes.`);
+  L.push("7. **Another company's code is not yours to change.** A place marked \"another company's code\" (a style file loaded from another website, or a tool in a frame: its selector has `>>` in it, the frame first, then the element inside the tool) is not in this site's source. Change nothing for it. List those places for the owner: the report in the app has a ready-made email for each company. If the owner decides to replace the tool, that is a new task.");
+  L.push('8. When finished, summarise what you changed and what is left. The owner will re-scan to confirm.');
+  if (full) L.push(`9. **This plan shows up to ${MAX_EXAMPLES} places per problem.** \`${FULL_LIST_FILE}\`, next to this file, lists every place, one per line, with the same problem numbers. Where a problem says "more in the full list", work through all its places in that file.`);
+  if (problems.some((p) => p.rule === 'use-spelling')) L.push(`${full ? 10 : 9}. Spelling: see the **Spelling** section near the end. Typo fixes change what visitors read, so list the real typos and ask the owner before fixing them; hand correct words back to the owner in the dictionary block it describes.`);
   L.push('');
   L.push('## WCAG levels');
   L.push('');
@@ -278,10 +279,13 @@ export function toMarkdown(report: Report, opts: FixPlanOptions = {}): string {
     B.push('');
     // One entry per distinct element. Elements found on many pages come from a
     // shared template (header, footer, product card): fixing it once fixes them all.
-    const els = p.elements.slice(0, max);
+    // The site's own places come first: they are the ones this plan is for.
+    const theirs = (e: (typeof p.elements)[number]) => (frameHostOf(e.node.note) || p.rule === 'std-css-other-company' ? 1 : 0);
+    const els = [...p.elements].sort((a, b) => theirs(a) - theirs(b)).slice(0, max);
     for (const el of els) {
       const node = el.node;
       const many = el.pages.length > 1;
+      if (theirs(el)) B.push("- **Another company's code: change nothing here, list it for the owner.**");
       B.push(`- \`${node.selector.replace(/`/g, "'")}\`${node.note ? ` -- ${node.note.replace(/\s+/g, ' ').slice(0, 300)}` : ''}`);
       if (node.html) {
         B.push('');

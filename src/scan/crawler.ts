@@ -133,7 +133,21 @@ const MAX_FRAMES = 30;
  * Rules about a whole page, which a tool inside a frame is not: a page title, one main
  * area, a first heading, a way to skip the menu, room to zoom.
  */
-const NOT_FOR_FRAMES = new Set(['document-title', 'bypass', 'landmark-one-main', 'page-has-heading-one', 'region', 'meta-viewport', 'meta-viewport-large', 'a11y-reflow', 'a11y-text-spacing', 'a11y-meta-refresh', 'a11y-pdf-link', 'a11y-embedded-media', 'a11y-frame-not-checked', 'kb-skip-broken']);
+const NOT_FOR_FRAMES = new Set([
+  'document-title', 'bypass', 'landmark-one-main', 'page-has-heading-one', 'region', 'meta-viewport', 'meta-viewport-large',
+  'a11y-reflow', 'a11y-text-spacing', 'a11y-meta-refresh', 'a11y-pdf-link', 'a11y-embedded-media', 'a11y-frame-not-checked', 'kb-skip-broken',
+  // Colours: a see-through tool takes its background from the page it sits in, which the check cannot see.
+  'color-contrast', 'color-contrast-enhanced', 'a11y-icon-contrast', 'a11y-link-colour-only',
+]);
+/** A tool that does not answer in this time is left alone, and so are the other tools of that company. */
+const FRAME_TIMEOUT_MS = 30_000;
+/** A tool on this computer or the local network is only opened when the scanned site is there too. */
+const LOCAL_HOST = /^(?:localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|\[)|\.local$/i;
+/** A tool with scripts of its own (not counting data blocks) builds or changes itself when it runs. */
+const HAS_SCRIPT = /<script\b(?![^>]*\btype=["']?(?:application\/(?:ld\+)?json|text\/(?:template|plain|x-[a-z-]+))["']?)[^>]*>/i;
+
+/** What became of one tool: checked (with what was found), or why not. */
+type FrameResult = { found: Issue[] } | { why: 'scripts' | 'unreachable' | 'elsewhere' };
 const MAX_PDF_REFS = 200;
 const MAX_PDF_BYTES = 20 * 1024 * 1024;
 const IP_HOST = /^(\d{1,3}(\.\d{1,3}){3}|\[.*\])$/;
@@ -493,13 +507,17 @@ export class Crawler {
   /** Untouched text of this site's style sheets, for the CSS checks (dropped once checked). */
   private rawCss = new Map<string, string>();
 
-  private async loadCss(html: string, pageUrl: string, forChecks = true) {
+  private async loadCss(html: string, pageUrl: string) {
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const base = (() => { try { return new URL(doc.querySelector('base[href]')?.getAttribute('href') ?? pageUrl, pageUrl).href; } catch { return pageUrl; } })();
     const hrefs = [...doc.querySelectorAll('link[rel~="stylesheet"][href]')].map((l) => { try { return new URL(l.getAttribute('href')!, base).href; } catch { return ''; } }).filter((h) => h && !this.css.has(h));
     for (const href of hrefs.slice(0, 20)) {
       const text = await call<string | null>('fetch_text', { url: href }).catch(() => null);
-      if (forChecks && text != null && this.rawCss.size < 200) this.rawCss.set(href, text);
+      // Kept until a page of the site that links the file has had it checked. The oldest go first.
+      if (text != null && !this.sheetsChecked.has(href)) {
+        if (this.rawCss.size >= 200) this.rawCss.delete(this.rawCss.keys().next().value!);
+        this.rawCss.set(href, text);
+      }
       // Make url(...) inside the sheet point at the right place once it sits in the page.
       this.css.set(href, text == null ? null : text.replace(/url\(\s*(['"]?)(?!data:|https?:|\/\/|#)([^'")]+)\1\s*\)/gi, (_m, q, u) => { try { return `url(${q}${new URL(u, href).href}${q})`; } catch { return _m; } }));
       if (this.css.size > 400) this.css.delete(this.css.keys().next().value!);
@@ -545,36 +563,61 @@ export class Crawler {
 
   // ---------- tools of other companies, in frames ----------
 
-  /** What was found inside each tool, by the tool's address without the part after "?". */
-  private frames = new Map<string, Promise<Issue[] | null>>();
+  /** What became of each tool, by its address. */
+  private frames = new Map<string, Promise<FrameResult>>();
+  /** Companies whose tool did not answer: their other tools are not tried. */
+  private deadFrameHosts = new Set<string>();
+  private framesOver = false;
 
   /**
    * A booking form, chat box or other tool from another company sits in a frame. Visitors
-   * use it as part of this site, so the scan opens it and checks it (each tool once), and
-   * puts what it finds on the page, marked as that company's code. It counts like any
-   * other problem: the owner answers for what is on the site.
+   * use it as part of this site, and the owner answers for it. A tool made of plain HTML is
+   * opened by its own address and checked (each tool once); what is found goes on the page,
+   * marked as that company's code, and counts like any other problem.
+   *
+   * A tool that builds itself with scripts is NOT judged: outside its own page it cannot
+   * load its data, so the scan would see a state no visitor ever sees and blame the company
+   * for it. Such a tool stays on the "check it by hand" list, and the note says why.
    */
   private async addFrameFindings(page: PageResult) {
     if (!this.settings.categories.includes('accessibility')) return;
     const listed = page.issues.find((i) => i.rule === 'a11y-frame-not-checked');
     if (!listed) return;
-    // The engine has picked the frames that are real tools (shown, big enough, not a player).
-    const hosts = new Set(listed.nodes.map((n) => /^From ([^\s(:]+)/.exec(n.note ?? '')?.[1]).filter(Boolean));
     for (const l of page.links) {
       if (l.type !== 'iframe') continue;
+      // Only the frames the engine listed as real tools (shown, big enough, not a player).
+      const node = listed.nodes.find((n) => n.selector === l.selector);
+      if (!node) continue;
+      await this.gate();
+      if (this.stopped) return;
       let u: URL;
       try { u = new URL(l.href); } catch { continue; }
-      const host = u.hostname.replace(/^www\./, '');
-      if (!hosts.has(host)) continue;
-      const key = u.origin + u.pathname;
+      const host = bareHost(u.hostname);
+      // The owner's own sister sites are pages of the site, not another company's tool.
+      if (this.siteOf(u) || relatedHosts(host, this.siteHost) || this.signIn?.hosts.some((h) => relatedHosts(host, h))) continue;
+      if (this.unsafe(u.href)) continue;
+      if (LOCAL_HOST.test(u.hostname) && !LOCAL_HOST.test(this.siteHost) && !this.siteHost.endsWith('.localhost')) continue;
+      const key = normalizeUrl(u.href);
       let job = this.frames.get(key);
       if (!job) {
-        if (this.frames.size >= MAX_FRAMES) continue;
-        this.frames.set(key, (job = this.checkFrame(u.href, host).catch(() => null)));
+        if (this.frames.size >= MAX_FRAMES) {
+          this.framesOver = true;
+          continue;
+        }
+        this.frames.set(key, (job = this.checkFrame(u.href, host)));
       }
-      const found = await job;
-      for (const f of found ?? []) {
-        const nodes = f.nodes.map((n) => ({ ...n, selector: l.selector + ' >> ' + n.selector, note: frameMark(host) + (n.note ? ': ' + n.note : '') }));
+      const got = await job;
+      const tail = ': test it with the keyboard and a screen reader';
+      const start = (node.note ?? '').split(tail)[0];
+      if ('why' in got) {
+        const why = got.why === 'scripts' ? 'It builds itself with scripts, so the scan cannot check it from outside its own page.' : got.why === 'elsewhere' ? 'Its address leads to another website, so the scan did not check it.' : 'The scan could not open it.';
+        node.note = `${start}. ${why} Test it with the keyboard and a screen reader`;
+        continue;
+      }
+      const places = got.found.reduce((n, f) => n + f.nodes.length, 0);
+      node.note = `${start}. The scan opened it and found ${places === 0 ? 'no problems' : places === 1 ? '1 problem' : places + ' problems'}${places ? ' (listed with your other problems)' : ''}. A scan cannot find everything: test it with the keyboard and a screen reader too`;
+      for (const f of got.found) {
+        const nodes = f.nodes.map((n) => ({ ...n, selector: l.selector + ' >> ' + n.selector, note: frameMark(u.hostname.replace(/^www\./, '')) + (n.note ? ': ' + n.note : '') }));
         const have = page.issues.find((i) => i.rule === f.rule && i.kind === f.kind);
         if (have) have.nodes.push(...nodes);
         else page.issues.push({ ...f, nodes });
@@ -582,20 +625,28 @@ export class Crawler {
     }
   }
 
-  /** Opens one tool by its own address and checks it. null = it could not be opened. */
-  private async checkFrame(url: string, host: string): Promise<Issue[] | null> {
+  /** Opens one tool by its own address and checks it, if it is a tool that can be judged from outside. */
+  private async checkFrame(url: string, host: string): Promise<FrameResult> {
+    if (this.deadFrameHosts.has(host)) return { why: 'unreachable' };
     this.status = 'Checking a tool from ' + host;
     this.emit();
-    const res = await this.fetchPage(url);
+    const quiet = new Promise<null>((r) => setTimeout(() => r(null), FRAME_TIMEOUT_MS));
+    const res = await Promise.race([this.fetchPage(url).catch(() => null), quiet]);
     const el = this.host();
-    if (!res.html || res.status >= 400 || !el) return null;
+    if (!res || !res.html || res.status >= 400 || !el) {
+      this.deadFrameHosts.add(host);
+      return { why: 'unreachable' };
+    }
     const at = normalizeUrl(res.finalUrl || url);
+    // The address sent the scan somewhere else: what is there is not this company's tool.
+    try { if (bareHost(new URL(at).hostname) !== host) return { why: 'elsewhere' }; } catch { return { why: 'unreachable' }; }
+    if (HAS_SCRIPT.test(res.html)) return { why: 'scripts' };
     // Accessibility only, and nothing that is about a whole page or a whole site.
-    const s: ScanSettings = { ...this.settings, categories: ['accessibility'], bestPractices: false, checkLinks: false, phone: false, pdfs: false };
-    if (isDesktop) await this.loadCss(res.html, at, false);
+    const s: ScanSettings = { ...this.settings, categories: ['accessibility'], bestPractices: false, checkLinks: false, phone: false, pdfs: false, runScripts: false };
+    if (isDesktop) await this.loadCss(res.html, at);
     const page = await scanHtml(res.html, at, s, el, isDesktop ? (href) => this.css.get(href) ?? null : undefined);
-    if (page.error) return null;
-    return page.issues.filter((i) => i.kind === 'violation' && i.category === 'accessibility' && !NOT_FOR_FRAMES.has(i.rule));
+    if (page.error) return { why: 'unreachable' };
+    return { found: page.issues.filter((i) => i.kind === 'violation' && i.category === 'accessibility' && !NOT_FOR_FRAMES.has(i.rule) && !i.rule.startsWith('wcag3-')) };
   }
 
   private async getText(url: string): Promise<string | null> {
@@ -1255,6 +1306,7 @@ export class Crawler {
     const firstOk = this.report.pages.find((p) => !p.error);
     if (extra.length && firstOk) firstOk.issues.push(...extra);
     this.applyPdfs(byUrl);
+    if (this.framesOver) this.report.notes!.push(`The site uses more than ${MAX_FRAMES} different tools from other companies. The first ${MAX_FRAMES} were looked at; the others still need a check by hand.`);
     if (this.pdfsOver) this.report.notes!.push(`The site links to more than ${MAX_PDFS} PDF files. The first ${MAX_PDFS} were opened and checked; the others still need a check by hand.`);
     finalizeReport(this.report);
     if (isDesktop) void call('checkpoint_clear').catch(() => {});

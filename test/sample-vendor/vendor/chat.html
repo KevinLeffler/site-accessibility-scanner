@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Chat</title></head>
+<body>
+<!-- A chat tool that builds itself with a script. Outside its own page it cannot load, so the
+     picture below is all the scan would see. Visitors never see it: it must not be reported. -->
+<img src="spinner.gif" class="chat-spinner">
+<script>fetch('/chat/start').then(function () { document.querySelector('.chat-spinner').remove(); });</script>
+</body></html>
