@@ -1,0 +1,31 @@
+# Site Accessibility Scanner -- project rules
+
+Free, open-source website scanner (accessibility / WCAG / ADA plus general web
+problems). It exports a fix list a coding agent can act on. Windows desktop app
+(Tauri 2, Rust in `src-tauri/`) with a React + TypeScript UI in `src/`.
+
+## How this app is built -- top rule
+
+- Build only from: the maintainer's own words, public standards (WCAG, ARIA,
+  HTML, HTTP, public SEO / privacy guidance) and open-source libraries
+  (axe-core etc.).
+- Never copy code, rule text, rule ids, wording, logos or screen layouts from
+  any other product, open or closed. Write our own words and our own design.
+- Private maintainer rules may live in `CLAUDE.local.md` (not in git). Read it
+  if it is there; it wins over this file.
+
+## The maintainer's own sites stay out of this repo (2026-12-08)
+
+This repo is meant to be public. Never name the maintainer's businesses or their
+sites (domains, shop names, staff) in any file here, in commit messages, tests,
+fixtures, docs or code comments. Use `example.com` and made-up words. Real-site
+scan notes stay outside the repo (outside this folder, or a scratch folder).
+Commits use the GitHub no-reply email, never a business email.
+
+## Traps
+
+- `vite build` alone wipes `dist/engine.js` -- always `npm run build`.
+- `Start-Process -ArgumentList` does not quote paths with spaces.
+- Never use port 8765 (taken on the maintainer's machine). Tests use 8800+.
+- Desktop tests run in their own data folder so they never touch the maintainer's real
+  reports or a running scan.

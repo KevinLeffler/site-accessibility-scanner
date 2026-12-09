@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="x-dns-prefetch-control" content="on">
+<title>Test page for the newer checks</title>
+<link rel="prefetch" href="/css/site.css" as="style">
+<link rel="stylesheet" href="css/checks.css">
+<script type="speculationrules">{"prefetch":[{"source":"document"}]}</script>
+<script type="text java">var x = 1;</script>
+<style>
+@charset "utf-8";
+body { color: #222; background: #fff; font-size: 16px; }
+p a { color: #333; text-decoration: none; }
+.toggle:focus { outline: 0; }
+.ring:focus { outline: 2px solid #ffffff; }
+.card { backdrop-filter: blur(4px); }
+.bad-value { color: 12px; background-color: ; }
+.box::before { content: "Opening hours: 9 to 5"; }
+ul li:has(a) { margin: 0; }
+.legacy { -webkit-justify-content: center; }
+.oops { margin 4px; }
+div > > p { color: red; }
+</style>
+</head>
+<body>
+<h1>Checks</h1>
+<p>Call us any time at <a href="tel:5555550100">555-555-0100</a> to book a session with our staff.</p>
+<p>See our <a href="https://example.com/rules" style="color:#1a5fb4">safety rulez</a> before you visit the gym this week.</p>
+<span class="toggle" role="button" tabindex="0">Open menu</span>
+<a class="ring" href="/about.html">About</a>
+<div class="card">Card</div>
+<div class="box"></div>
+<table>
+  <tr><td>Day pass</td><td>$15</td></tr>
+  <tr><td>Month</td><td>$60</td></tr>
+</table>
+<p><u>Essentials</u> to pack for a trip.</p>
+<p style="font-size:14px">This paragraph text is smaller than the comfortable size for reading on a phone screen.</p>
+<p><strong>All climbers must sign the waiver before they climb, and children under 14 must have a parent present.</strong></p>
+<p><em>The family pass covers everyone who lives in the same household, up to five people in total.</em></p>
+<label for="qty">Quantity</label> <input type="number" id="qty" maxlength="10" min="1">
+<label for="amt">Amount</label>
+<select id="amt"><option selected>$25</option><option selected>$50</option><option>$100</option></select>
+<div><style>.inbody { color: blue; }</style></div>
+<p>We teech bouldering and climbing to begginers every weekend.</p>
+</body>
+</html>

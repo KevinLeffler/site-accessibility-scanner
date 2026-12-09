@@ -1,0 +1,330 @@
+// More checks that run inside the scanned page: table structure, words added by
+// CSS, links told apart by colour only, keyboard focus, readability, and the
+// words used for the spelling check (the dictionary itself lives in the app).
+
+import type { IssueNode } from '../shared/types';
+
+type Add = (rule: string, ns: IssueNode[], kind?: 'violation' | 'review') => void;
+type Nodes = (els: Iterable<Element>, note?: (el: Element) => string | undefined) => IssueNode[];
+
+// ---------- colours ----------
+
+type RGBA = [number, number, number, number];
+
+export function parseColor(c: string): RGBA | null {
+  const m = /rgba?\(\s*([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)/.exec(c);
+  if (!m) return null;
+  let a = m[4] == null ? 1 : parseFloat(m[4]);
+  if (m[4]?.endsWith('%')) a /= 100;
+  return [+m[1], +m[2], +m[3], a];
+}
+
+function luminance([r, g, b]: RGBA): number {
+  const f = (v: number) => {
+    v /= 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+}
+
+export function contrast(a: RGBA, b: RGBA): number {
+  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+}
+
+/** The colour actually behind an element (first ancestor with a solid background; white if none). */
+function backgroundOf(el: Element): RGBA {
+  for (let cur: Element | null = el; cur; cur = cur.parentElement) {
+    const c = parseColor(getComputedStyle(cur).backgroundColor);
+    if (c && c[3] > 0.5) return c;
+  }
+  return [255, 255, 255, 1];
+}
+
+let probe: HTMLElement | null = null;
+/** Turns any CSS colour (names, hex, var(--x)) into rgb() the way the page would. */
+function normColor(value: string): string {
+  if (!probe) {
+    probe = document.createElement('span');
+    probe.style.display = 'none';
+    (document.body ?? document.documentElement).appendChild(probe);
+  }
+  probe.style.color = '';
+  probe.style.color = value;
+  return probe.style.color ? getComputedStyle(probe).color : '';
+}
+
+const BLOCK = /^(block|list-item|table-cell|flex|grid|table|flow-root)$/;
+
+function blockOf(el: Element): Element {
+  for (let cur = el.parentElement; cur; cur = cur.parentElement) if (BLOCK.test(getComputedStyle(cur).display)) return cur;
+  return document.body;
+}
+
+// ---------- style rules (focus and hover cues) ----------
+
+interface FocusRule {
+  sel: string;
+  st: CSSStyleDeclaration;
+}
+
+function styleRules(): CSSStyleRule[] {
+  const out: CSSStyleRule[] = [];
+  const walk = (rules: CSSRuleList) => {
+    for (const r of rules) {
+      if (r instanceof CSSStyleRule) out.push(r);
+      if ('cssRules' in r && (r as CSSGroupingRule).cssRules) {
+        // @media / @supports only count when they apply now.
+        if (r instanceof CSSMediaRule && !matchMedia(r.conditionText || r.media.mediaText).matches) continue;
+        walk((r as CSSGroupingRule).cssRules);
+      }
+    }
+  };
+  for (const sheet of document.styleSheets) {
+    try {
+      if (sheet.media.mediaText && !matchMedia(sheet.media.mediaText).matches) continue;
+      walk(sheet.cssRules);
+    } catch {
+      /* a style sheet from another site that the browser will not let us read */
+    }
+  }
+  return out;
+}
+
+function stateRules(all: CSSStyleRule[], re: RegExp): FocusRule[] {
+  const out: FocusRule[] = [];
+  for (const r of all) {
+    if (!re.test(r.selectorText)) continue;
+    for (const part of r.selectorText.split(/,(?![^(]*\))/)) {
+      if (!re.test(part)) continue;
+      const sel = part.replace(new RegExp(re.source, 'g'), '').trim() || '*';
+      out.push({ sel, st: r.style });
+    }
+  }
+  return out;
+}
+
+const matches = (el: Element, sel: string) => {
+  try {
+    return el.matches(sel);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * True when one of the page's :focus / :focus-visible / :focus-within rules that MOVES or
+ * SHOWS things (position, size, clip, opacity...) could apply to the element. Rules that
+ * only change colour or outline do not count.
+ */
+export function focusRuleMatcher(all = styleRules()): (el: Element) => boolean {
+  const reveals = (r: FocusRule) => ['position', 'left', 'top', 'right', 'bottom', 'inset', 'clip', 'clip-path', 'transform', 'translate', 'width', 'height', 'max-height', 'opacity', 'visibility', 'display', 'margin', 'margin-left', 'margin-top', 'overflow', 'z-index'].some((p) => r.st.getPropertyValue(p) !== '');
+  const own = stateRules(all, /:focus(-visible)?(?!-within)/).filter(reveals);
+  const within = stateRules(all, /:focus-within/).filter(reveals);
+  return (el) => own.some((r) => matches(el, r.sel)) || within.some((r) => { for (let a: Element | null = el; a; a = a.parentElement) if (matches(a, r.sel)) return true; return false; });
+}
+
+const FOCUSABLE = 'a[href], button, input:not([type=hidden]), select, textarea, summary, [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Keyboard focus (WCAG 2.4.7). Works out, for each control, what the page's
+ * :focus / :focus-visible rules do to it: is the outline removed with nothing
+ * else changing, or is the outline the same colour as what is behind it?
+ */
+export function focusProblems(isVisible: (el: Element) => boolean, all = styleRules()): { el: Element; note: string }[] {
+  const rules = stateRules(all, /:focus(-visible)?(?!-within)/);
+  if (!rules.length) return [];
+  const out: { el: Element; note: string }[] = [];
+  const controls = [...document.querySelectorAll(FOCUSABLE)].filter(isVisible).slice(0, 400);
+  for (const el of controls) {
+    const mine = rules.filter((r) => matches(el, r.sel));
+    if (!mine.length) continue;
+    const cs = getComputedStyle(el);
+    let off = false;
+    let outlineColor = '';
+    let cue = false;
+    for (const { st } of mine) {
+      const ow = st.outlineWidth;
+      const os = st.outlineStyle;
+      if (os === 'none' || os === 'hidden' || ow === '0px' || ow === '0') off = true;
+      else if (os || (ow && ow !== '0px')) off = false;
+      if (st.outlineColor) {
+        // currentcolor / initial mean the text colour; inherit means the parent's (its text colour by default).
+        const v = st.outlineColor.trim().toLowerCase();
+        outlineColor = v === 'currentcolor' || v === 'initial' || v === 'invert' ? cs.color : v === 'inherit' || v === 'unset' ? getComputedStyle(el.parentElement ?? el).color : st.outlineColor;
+      }
+      const changed = (prop: string, now: string) => {
+        const v = st.getPropertyValue(prop);
+        return !!v && normColor(v) !== '' && normColor(v) !== now;
+      };
+      if (st.boxShadow && st.boxShadow !== 'none') cue = true;
+      if (changed('background-color', cs.backgroundColor) || changed('color', cs.color)) cue = true;
+      if (/underline/.test(st.textDecorationLine || st.textDecoration || '') && !/underline/.test(cs.textDecorationLine)) cue = true;
+      for (const side of ['top', 'right', 'bottom', 'left']) if (changed(`border-${side}-color`, cs.getPropertyValue(`border-${side}-color`)) && parseFloat(cs.getPropertyValue(`border-${side}-width`)) > 0) cue = true;
+    }
+    if (off && !cue) {
+      out.push({ el, note: 'A style rule removes the focus outline and nothing else changes' });
+      continue;
+    }
+    if (!off && outlineColor) {
+      const oc = parseColor(normColor(outlineColor));
+      if (oc && (oc[3] < 0.1 || contrast(oc, backgroundOf(el)) < 1.5) && !cue)
+        out.push({ el, note: `The focus outline (${outlineColor}) is almost the same colour as the background behind it` });
+    }
+  }
+  return out;
+}
+
+// ---------- the checks ----------
+
+export function extraChecks(add: Add, nodes: Nodes, isVisible: (el: Element) => boolean, opts: { focus: boolean }): void {
+  const q = <T extends Element = Element>(s: string) => [...document.querySelectorAll<T>(s)];
+  const text = (el: Element) => (el.textContent || '').replace(/\s+/g, ' ').trim();
+  const all = styleRules();
+
+  // Tables with no header cells (and not marked as layout).
+  add(
+    'a11y-table-no-headers',
+    nodes(
+      q<HTMLTableElement>('table').filter((t) => {
+        if (/^(presentation|none)$/i.test(t.getAttribute('role') || '') || !isVisible(t)) return false;
+        if (t.querySelector('th, [role=columnheader], [role=rowheader], td[scope], td[headers]')) return false;
+        const rows = [...t.rows].filter((r) => r.closest('table') === t);
+        return rows.length >= 2 && Math.max(...rows.map((r) => r.cells.length)) >= 2;
+      }),
+      (t) => `${(t as HTMLTableElement).rows.length} rows, no <th> cells`,
+    ),
+  );
+
+  // Words that only exist in the style sheet (::before / ::after content).
+  const cssText: { el: Element; note: string }[] = [];
+  const body = document.body ? [...document.body.querySelectorAll('*')] : [];
+  for (const el of body.slice(0, 5000)) {
+    if (cssText.length >= 40) break;
+    if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|svg|path|BR)$/.test(el.tagName)) continue;
+    for (const pseudo of ['::before', '::after']) {
+      const c = getComputedStyle(el, pseudo).content;
+      if (!c || c === 'none' || c === 'normal') continue;
+      const words = [...c.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1].replace(/\\[0-9a-f]{1,6}\s?/gi, ' ')).join(' ');
+      if (/\p{L}{2,}/u.test(words.replace(/[-]/g, '')) && isVisible(el)) {
+        cssText.push({ el, note: `${pseudo} adds "${words.trim().slice(0, 60)}"` });
+        break;
+      }
+    }
+  }
+  add('a11y-css-text', nodes(cssText.map((x) => x.el), (el) => cssText.find((x) => x.el === el)?.note));
+
+  // Links in running text that only differ by colour.
+  const hoverRules = stateRules(all, /:(hover|focus)(-visible)?(?!-within)/);
+  const fail: { el: Element; note: string }[] = [];
+  const review: { el: Element; note: string }[] = [];
+  for (const a of q<HTMLAnchorElement>('a[href]').slice(0, 1500)) {
+    if (fail.length + review.length >= 40) break;
+    const lt = text(a);
+    if (lt.length < 2 || !isVisible(a) || a.closest('nav, [role=navigation], header, button')) continue;
+    const blk = blockOf(a);
+    const bt = text(blk);
+    if (bt.length - lt.length < 15) continue; // not sitting inside a sentence
+    const cs = getComputedStyle(a);
+    const ps = getComputedStyle(blk);
+    if (/underline|overline/.test(cs.textDecorationLine)) continue;
+    if (cs.borderBottomStyle !== 'none' && parseFloat(cs.borderBottomWidth) > 0) continue;
+    if (cs.boxShadow !== 'none' || Math.abs(parseInt(cs.fontWeight) - parseInt(ps.fontWeight)) >= 300) continue;
+    const bg = parseColor(cs.backgroundColor);
+    if (bg && bg[3] > 0.5) continue;
+    if (a.querySelector('img, svg')) continue;
+    const lc = parseColor(cs.color);
+    const tc = parseColor(ps.color);
+    if (!lc || !tc) continue;
+    const ratio = contrast(lc, tc);
+    const hoverCue = hoverRules.some((r) => matches(a, r.sel) && (/underline/.test(r.st.textDecorationLine || r.st.textDecoration || '') || (!!r.st.borderBottomStyle && r.st.borderBottomStyle !== 'none') || (!!r.st.boxShadow && r.st.boxShadow !== 'none')));
+    const note = `Link colour vs nearby text: ${ratio.toFixed(2)}:1, no underline`;
+    if (ratio < 3) fail.push({ el: a, note: note + ' (needs 3:1 against the text, or an underline)' });
+    else if (!hoverCue) review.push({ el: a, note: note + '; no underline appears on hover or focus either' });
+  }
+  const noteOf = (list: { el: Element; note: string }[]) => (el: Element) => list.find((x) => x.el === el)?.note;
+  add('a11y-link-colour-only', nodes(fail.map((x) => x.el), noteOf(fail)));
+  add('a11y-link-colour-only', nodes(review.map((x) => x.el), noteOf(review)), 'review');
+
+  // Keyboard focus.
+  if (opts.focus) {
+    const fp = focusProblems(isVisible, all).slice(0, 20);
+    add('a11y-focus-not-visible', nodes(fp.map((x) => x.el), noteOf(fp)));
+  }
+
+  // Underlined text that is not a link.
+  const underlined = q('u, [style*="underline"], ins').filter((el) => !el.closest('a, button, [role=link]') && text(el).length > 0 && isVisible(el) && /underline/.test(getComputedStyle(el).textDecorationLine));
+  add('use-underline-not-link', nodes(underlined.slice(0, 15)));
+
+  // No search box.
+  const hasSearch = !!document.querySelector(
+    'input[type=search], [role=search], search, form[action*="search" i], input[name="s"], input[name="q"], input[name="query"], input[name="search"], input[name="keyword"], input[name="keywords"], input[placeholder*="search" i], input[aria-label*="search" i], button[aria-label*="search" i], a[href*="search" i][aria-label], [class*="search-toggle" i], [class*="search-icon" i]',
+  );
+  if (!hasSearch && document.body && text(document.body).length > 200) add('use-no-search', [{ selector: 'body', html: '<body>', note: 'No search box or search button found' }]);
+
+  // Short drop-down lists.
+  add(
+    'use-short-select',
+    nodes(
+      q<HTMLSelectElement>('select:not([multiple])').filter((s) => {
+        const real = [...s.options].filter((o) => o.value.trim() !== '' && !o.disabled);
+        return real.length >= 2 && real.length <= 6 && s.getClientRects().length > 0;
+      }),
+      (s) => `${[...(s as HTMLSelectElement).options].filter((o) => o.value.trim() !== '').length} choices`,
+    ),
+  );
+
+  // Body text smaller than 16px (12pt). Under 12px is reported as an accessibility problem already.
+  const smallBody: Element[] = [];
+  for (const el of q('p, li, dd, blockquote, td')) {
+    if (smallBody.length >= 15) break;
+    const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent || '').join(' ').trim();
+    if (own.length < 40 || el.closest('nav, footer, header, figcaption, small')) continue;
+    const size = parseFloat(getComputedStyle(el).fontSize);
+    // The theme's normal size is a design choice; flag text made smaller on purpose, or really small text.
+    const setHere = /font-size/i.test(el.getAttribute('style') || '') || (el.parentElement && parseFloat(getComputedStyle(el.parentElement).fontSize) > size + 0.5);
+    if (size >= 12 && size < 15.9 && (setHere || size < 14) && isVisible(el)) smallBody.push(el);
+  }
+  add('use-small-body-text', nodes(smallBody, (el) => {
+    const px = parseFloat(getComputedStyle(el).fontSize);
+    return `${px}px (${Math.round(px * 0.75 * 100) / 100}pt)`;
+  }));
+
+  // Long bold / italic runs.
+  const runs = (sel: string, test: (cs: CSSStyleDeclaration) => boolean) =>
+    q(sel).filter((el) => {
+      if (el.closest('h1, h2, h3, h4, h5, h6, th, button, label, [role=heading]')) return false;
+      if (el.parentElement?.closest(sel)) return false; // count the outermost one only
+      return text(el).length > 70 && test(getComputedStyle(el)) && isVisible(el);
+    });
+  add('use-long-bold', nodes(runs('strong, b', (cs) => parseInt(cs.fontWeight) >= 600).slice(0, 15), (el) => `${text(el).length} characters in bold`));
+  add('use-long-italic', nodes(runs('em, i, cite', (cs) => cs.fontStyle !== 'normal').slice(0, 15), (el) => `${text(el).length} characters in italic`));
+}
+
+// ---------- words for the spelling check ----------
+
+/** Lower-case words of the visible text, each with the first element it appears in. */
+export function collectWords(selectorFor: (el: Element) => string, isVisible: (el: Element) => boolean): { w: string; sel: string; ctx: string }[] {
+  if (!document.body || !(document.documentElement.lang || 'en').toLowerCase().startsWith('en')) return [];
+  const out = new Map<string, { w: string; sel: string; ctx: string }>();
+  const seenParent = new Map<Element, boolean>();
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n && out.size < 3000; n = walker.nextNode()) {
+    const p = n.parentElement;
+    if (!p) continue;
+    let ok = seenParent.get(p);
+    if (ok === undefined) {
+      ok = !p.closest('script, style, noscript, template, code, pre, kbd, samp, var, textarea, [translate=no], [contenteditable], [lang]:not([lang^="en" i])') && isVisible(p);
+      seenParent.set(p, ok);
+    }
+    if (!ok) continue;
+    const t = n.textContent || '';
+    for (const m of t.matchAll(/(?<![\p{L}\p{N}@./_'’-])[a-z]{3,}(?:['’][a-z]+)?(?![\p{L}\p{N}@_-]|\.[a-z])/gu)) {
+      const w = m[0].replace(/’/g, "'");
+      if (out.has(w)) continue;
+      const i = m.index ?? 0;
+      out.set(w, { w, sel: selectorFor(p), ctx: t.slice(Math.max(0, i - 30), i + w.length + 30).replace(/\s+/g, ' ').trim() });
+    }
+  }
+  return [...out.values()];
+}

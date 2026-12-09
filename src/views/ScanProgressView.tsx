@@ -1,0 +1,139 @@
+import { useEffect, useRef, useState } from 'react';
+import { useScan } from '../scan/controller';
+import { fmtDuration } from '../scan/crawler';
+import { speedText } from '../shared/types';
+import { Icon } from '../ui/common';
+
+const MORE_KEY = 'sitescan.progressMore';
+
+const KEYBOARD_TEXT = { all: 'Every page', layouts: 'A few pages per layout', off: 'Off' } as const;
+
+/** "/shop/boots/" for a page on the site being scanned. */
+function shortPath(url?: string): string {
+  if (!url) return '';
+  try {
+    const u = new URL(url);
+    return u.pathname + u.search || '/';
+  } catch {
+    return url;
+  }
+}
+
+function siteOf(label: string): string {
+  try {
+    return new URL(label).host;
+  } catch {
+    return label;
+  }
+}
+
+const n = (v?: number) => (v ?? 0).toLocaleString();
+
+// The scan screen: a bar across the top, with the live page view under it.
+export function ScanProgressView() {
+  const scan = useScan();
+  const s = scan.stats;
+  const barRef = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(() => localStorage.getItem(MORE_KEY) === '1');
+  const toggleMore = () => setMore((m) => {
+    localStorage.setItem(MORE_KEY, m ? '0' : '1');
+    return !m;
+  });
+
+  // Tell the page view how tall the bar is, so it sits just under it.
+  useEffect(() => {
+    const el = barRef.current;
+    const ws = el?.closest('.workspace') as HTMLElement | null;
+    if (!el || !ws) return;
+    const ro = new ResizeObserver(() => ws.style.setProperty('--bar-h', el.offsetHeight + 'px'));
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      ws.style.removeProperty('--bar-h');
+    };
+  }, []);
+
+  // Same measure as the side panel and status bar: everything done (pages and links) of everything found.
+  const pct = s && s.linksFound ? Math.min(s.phase === 'done' ? 100 : 99, Math.floor((s.linksDone / s.linksFound) * 100)) : 0;
+  const saving = s?.phase === 'saving';
+  const title = s?.paused ? 'Paused' : saving ? 'Building the report for' : 'Scanning';
+  const f = s?.found;
+  const links = s ? Math.max(0, s.linksFound - s.pagesFound) : 0;
+  const linksDone = s ? Math.max(0, Math.min(links, s.linksDone - s.pagesDone)) : 0;
+
+  return (
+    <section className={'scanbar' + (s?.paused ? ' paused' : '')} ref={barRef} aria-labelledby="scanbar-title">
+      <div className="scanbar-top">
+        <span className="scanbar-pulse" aria-hidden="true" />
+        <h1 id="scanbar-title" className="scanbar-title">
+          {title} <b>{siteOf(scan.label)}</b>
+          {s?.current && !saving && <span className="scanbar-path"> &middot; {shortPath(s.current)}</span>}
+        </h1>
+        {f && <span className="scanbar-chip crit">{n(f.critical)} must fix</span>}
+        {f && <span className="scanbar-chip high">{n(f.serious)} high</span>}
+        {scan.canPause && (s?.paused ? (
+          <button type="button" className="btn btn-primary" onClick={scan.resume}><Icon name="play" /> Resume</button>
+        ) : (
+          <button type="button" className="btn" onClick={scan.pause} disabled={saving}><Icon name="pause" /> Pause</button>
+        ))}
+        <button type="button" className="btn" onClick={() => { if (confirm('Stop now and build the report from what was checked so far?')) scan.stop(); }} disabled={saving}>
+          <Icon name="stop" /> Stop and see results
+        </button>
+      </div>
+      <div className="scanbar-meter" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label="Scan progress">
+        <i style={{ width: pct + '%' }} />
+      </div>
+      <div className="scanbar-row">
+        <span><b>{n(s?.pagesDone)}</b> of {n(s?.pagesFound)} pages</span>
+        {links > 0 && <span><b>{n(linksDone)}</b> of {n(links)} links</span>}
+        <span><b>{fmtDuration(s?.elapsedMs ?? 0)}</b> running</span>
+        <span>{s?.remainingMs != null ? <><b>~{fmtDuration(s.remainingMs)}</b> to go</> : 'working out the time left'}</span>
+        {s?.slowed && !s.paused && <span className="scanbar-note">The site asked for a break, so the scan slowed down.</span>}
+        {s?.paused && <span className="scanbar-note">Nothing is lost. Press Resume to carry on.</span>}
+        <button type="button" className="scanbar-more" aria-expanded={more} aria-controls="scanbar-drawer" onClick={toggleMore}>
+          {more ? 'Less' : 'More details'} <span className={"scanbar-chev" + (more ? " up" : "")}><Icon name="chevron" /></span>
+        </button>
+      </div>
+      {scan.scheduled && <p className="scanbar-sched">Scheduled scan. This window closes by itself when the report is saved{scan.scheduled.email ? ' and emailed' : ''}.</p>}
+      {more && (
+        <div className="scanbar-drawer" id="scanbar-drawer">
+          <div>
+            <h2>Found so far</h2>
+            {f ? (
+              <ul className="scanbar-tally">
+                <li><span><i className="scanbar-dot" style={{ background: 'var(--critical)' }} /> Must fix</span><b>{n(f.critical)}</b></li>
+                <li><span><i className="scanbar-dot" style={{ background: 'var(--serious)' }} /> High</span><b>{n(f.serious)}</b></li>
+                <li><span><i className="scanbar-dot" style={{ background: 'var(--moderate)' }} /> Medium</span><b>{n(f.moderate)}</b></li>
+                <li><span><i className="scanbar-dot" style={{ background: 'var(--minor)' }} /> Low</span><b>{n(f.minor)}</b></li>
+                <li><span><i className="scanbar-dot" style={{ background: 'var(--review)' }} /> Needs a human check</span><b>{n(f.review)}</b></li>
+              </ul>
+            ) : <p className="faint">Shown when the report is ready.</p>}
+          </div>
+          <div>
+            <h2>Just checked</h2>
+            {s?.recent?.length ? (
+              <ul className="scanbar-recent">
+                {s.recent.map((r) => (
+                  <li key={r.url}>
+                    <span className="mono" title={r.url}>{shortPath(r.url)}</span>
+                    {r.mustFix ? <b className="crit">{n(r.mustFix)} must fix</b> : <span className="faint">{r.total ? n(r.total) + ' other' : 'none'}</span>}
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="faint">No pages finished yet.</p>}
+          </div>
+          <div>
+            <h2>This scan</h2>
+            <dl className="scanbar-facts">
+              <dt>Type</dt><dd>{scan.scanType}</dd>
+              <dt>Start page</dt><dd title={scan.label}>{scan.label}</dd>
+              {s?.speed != null && <><dt>Speed</dt><dd>{speedText(s.speed).replace(/ speed$/, '').replace(/^./, (c) => c.toUpperCase())}</dd></>}
+              {s?.keyboard && <><dt>Keyboard test</dt><dd>{KEYBOARD_TEXT[s.keyboard]}</dd></>}
+            </dl>
+            <p className="faint scanbar-tip">You can open other reports while this runs. Your PC stays awake.</p>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

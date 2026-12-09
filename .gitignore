@@ -1,0 +1,14 @@
+node_modules/
+dist/
+test/shots/
+test/shots-desktop/
+test/sched-out/
+test/mail-*.eml
+test/big-unpacked.json
+src-tauri/target/
+src-tauri/gen/
+.env
+*.log
+test/cli-out/
+test/self/
+CLAUDE.local.md

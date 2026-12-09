@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Keyboard practice page</title>
+<style>
+  body { font: 16px/1.5 sans-serif; margin: 0; }
+  .skip { position: absolute; left: -9999px; }
+  .skip:focus { left: 10px; top: 10px; }
+  .sr-link { position: absolute; left: -9999px; }
+  nav ul { list-style: none; display: flex; gap: 20px; margin: 0; padding: 10px; }
+  nav li { position: relative; }
+  /* mouse-only sub-menu */
+  .hover-only > ul { display: none; position: absolute; top: 100%; left: 0; background: #fff; }
+  .hover-only:hover > ul { display: block; }
+  /* good sub-menu: opens on keyboard focus too */
+  .good-menu > ul { display: none; position: absolute; top: 100%; left: 0; background: #fff; }
+  .good-menu:hover > ul, .good-menu:focus-within > ul { display: block; }
+  /* off-canvas panel: links stay in the Tab order while it is shut */
+  .drawer { position: fixed; top: 0; right: 0; width: 280px; height: 100vh; transform: translateX(100%); background: #eee; }
+  .tile { cursor: pointer; padding: 20px; background: #dde; margin: 10px 0; }
+  .grid { display: flex; flex-direction: column-reverse; }
+  .grid a { display: block; height: 700px; }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<a class="skip" href="#nowhere">Skip to main content</a>
+<header>
+  <nav aria-label="Main">
+    <ul>
+      <li><a href="about.html">About</a></li>
+      <li class="hover-only"><a href="shop/">Shop</a>
+        <ul><li><a href="shop/a.html">Ropes</a></li><li><a href="shop/b.html">Shoes</a></li></ul>
+      </li>
+      <li class="good-menu"><a href="contact.html">Contact</a>
+        <ul><li><a href="contact.html#map">Map</a></li></ul>
+      </li>
+    </ul>
+  </nav>
+</header>
+<aside class="drawer" aria-label="Cart"><a href="contact.html">Checkout</a> <a href="index.html">Keep shopping</a></aside>
+<main id="main">
+  <h1>Keyboard practice page</h1>
+  <p><a class="sr-link" href="about.html">Hidden link that never shows</a></p>
+  <div role="button" onclick="this.textContent='Clicked'">Fake button (role, no tabindex)</div>
+  <span onclick="alert(1)">Click handler, no role</span>
+  <div class="tile">Clickable tile with a hand cursor</div>
+  <div role="button" tabindex="0">Good fake button</div>
+  <button type="button">Real button</button>
+  <div class="grid">
+    <a href="about.html">First in HTML, shown at the bottom</a>
+    <a href="contact.html">Second in HTML, shown at the top</a>
+  </div>
+  <p><a href="index.html" id="trap">Link that takes over Tab</a></p>
+</main>
+<script>
+  document.getElementById('trap').addEventListener('keydown', function (e) { if (e.key === 'Tab') e.preventDefault(); });
+</script>
+</body>
+</html>

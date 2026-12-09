@@ -1,0 +1,30 @@
+{
+  "name": "site-accessibility-scanner",
+  "version": "0.3.1",
+  "description": "Site Accessibility Scanner: free Windows desktop app (Rust + Tauri) that checks websites for ADA / WCAG accessibility and general problems, with fix plans for AI coding agents.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build && vite build --config vite.engine.config.ts && node scripts/copy-installer.mjs",
+    "desktop": "tauri build",
+    "test": "node test/e2e.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "axe-core": "^4.14.1",
+    "dictionary-en": "^4.0.0",
+    "nspell": "^2.1.5",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "playwright": "^1.65.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

@@ -1,0 +1,612 @@
+import type { Category, Severity } from '../shared/types';
+
+export interface RuleMeta {
+  category: Category;
+  severity: Severity;
+  kind?: 'violation' | 'review';
+  title: string;
+  why: string;
+  fix: string;
+  standards?: string[];
+  wcagLevel?: 'A' | 'AA' | 'AAA';
+  commonlyCited?: boolean;
+  /** Only checked when the WCAG 3 draft is chosen. */
+  wcag3Only?: boolean;
+}
+
+// Site Accessibility Scanner's own checks. axe-core supplies the main accessibility rules;
+// these cover the general web problems and a few accessibility gaps.
+export const RULES: Record<string, RuleMeta> = {
+  // ---- Accessibility extras ----
+  'a11y-placeholder-only-label': {
+    category: 'accessibility', severity: 'serious',
+    title: 'Form field uses placeholder text as its only label',
+    why: 'Placeholder text disappears as soon as someone types, is often low contrast, and some screen readers skip it. Form labels are one of the most-cited problems in ADA demand letters.',
+    fix: 'Add a visible <label for="fieldId"> for the field (or aria-labelledby pointing at visible text). Keep the placeholder only as an example value.',
+    standards: ['WCAG 2.0 A 3.3.2', 'WCAG 2.0 A 1.3.1'], wcagLevel: 'A', commonlyCited: true,
+  },
+  'a11y-autocomplete-missing': {
+    category: 'accessibility', severity: 'moderate',
+    title: 'Personal-info field has no autocomplete attribute',
+    why: 'WCAG 2.1 asks that fields for name, email, phone and address say what they hold, so browsers and assistive tech can fill them in for people with memory or motor disabilities.',
+    fix: 'Add the matching autocomplete value, e.g. autocomplete="email", "tel", "given-name", "family-name", "street-address", "postal-code".',
+    standards: ['WCAG 2.1 AA 1.3.5'], wcagLevel: 'AA',
+  },
+  'a11y-pdf-link': {
+    category: 'accessibility', severity: 'minor', kind: 'review',
+    title: 'Links to PDF files: the PDFs must be accessible too',
+    why: 'PDF menus, forms and brochures are often named in ADA complaints. Scanned or untagged PDFs cannot be read by screen readers.',
+    fix: 'Check each linked PDF is tagged and readable, or offer the same content as a normal web page. Add "(PDF)" to the link text.',
+    standards: ['WCAG 2.0 A 1.1.1', 'WCAG 2.0 A 1.3.1'], wcagLevel: 'A',
+  },
+  'a11y-new-window-unwarned': {
+    category: 'accessibility', severity: 'minor',
+    title: 'Link opens a new window without warning',
+    why: 'A new tab with no warning confuses screen-reader and keyboard users: the Back button stops working.',
+    fix: 'Remove target="_blank", or tell people: add visible text or an icon with a text alternative such as "(opens in a new tab)".',
+    standards: ['WCAG 2.0 AAA 3.2.5', 'WCAG technique G201'], wcagLevel: 'AAA',
+  },
+  'a11y-meta-refresh': {
+    category: 'accessibility', severity: 'critical',
+    title: 'Page reloads or redirects itself on a timer',
+    why: 'A timed refresh moves people away before they finish reading, and resets screen readers to the top.',
+    fix: 'Remove <meta http-equiv="refresh">. Use a server redirect (301) instead, or let people choose when to reload.',
+    standards: ['WCAG 2.0 A 2.2.1', 'WCAG 2.0 AAA 3.2.5'], wcagLevel: 'A',
+  },
+  'a11y-small-text': {
+    category: 'accessibility', severity: 'minor',
+    title: 'Very small text (under 12px)',
+    why: 'Tiny text is hard to read for people with low vision and on phones.',
+    fix: 'Use at least 12px (ideally 16px for body text). Use rem units so text grows with the user\'s settings.',
+    standards: ['WCAG 2.0 AA 1.4.4 (related)'],
+  },
+
+  'a11y-focus-not-visible': {
+    category: 'accessibility', severity: 'serious',
+    title: 'Keyboard focus is invisible',
+    why: 'People who use a keyboard cannot see which link or button they are on when the focus outline is removed (often with outline: none).',
+    fix: 'Do not remove the focus outline. If the design needs a different look, add a clear :focus-visible style (e.g. a 2px outline with 3:1 contrast).',
+    standards: ['WCAG 2.0 AA 2.4.7', 'WCAG 2.2 AA 2.4.11'], wcagLevel: 'AA', commonlyCited: true,
+  },
+
+  // ---- WCAG 3 draft only ----
+  'wcag3-tight-lines': {
+    category: 'accessibility', severity: 'moderate', wcag3Only: true,
+    title: 'Lines of text are packed too tightly',
+    why: 'The WCAG 3 draft asks for readable blocks of text. Tight line spacing is hard for people with dyslexia or low vision.',
+    fix: 'Set line-height to at least 1.5 for paragraphs and lists.',
+  },
+  'wcag3-long-lines': {
+    category: 'accessibility', severity: 'minor', wcag3Only: true,
+    title: 'Lines of text are very long',
+    why: 'Very long lines make it easy to lose your place, especially with reading or attention difficulties.',
+    fix: 'Limit paragraph width to about 80 characters (for example max-width: 70ch).',
+  },
+  'wcag3-justified-text': {
+    category: 'accessibility', severity: 'minor', wcag3Only: true,
+    title: 'Text is justified (straight on both sides)',
+    why: 'Justified text makes uneven gaps between words that are hard for people with dyslexia.',
+    fix: 'Use text-align: left (or start) for body text.',
+  },
+  'wcag3-all-caps': {
+    category: 'accessibility', severity: 'minor', wcag3Only: true,
+    title: 'Long text set in capital letters',
+    why: 'Whole sentences in capitals are slower to read and some screen readers spell them out.',
+    fix: 'Write the text in normal case; keep capitals for short labels only.',
+  },
+  'wcag3-no-headings': {
+    category: 'accessibility', severity: 'moderate', wcag3Only: true,
+    title: 'Long page with no headings',
+    why: 'Headings let screen-reader users and skimmers jump to the part they need. The WCAG 3 draft asks for a heading structure.',
+    fix: 'Break the content into sections with <h2> / <h3> headings that say what each section is about.',
+  },
+
+  // ---- Broken links ----
+  'link-broken': {
+    category: 'links', severity: 'serious',
+    title: 'Broken link',
+    why: 'Visitors and search engines hit an error page. Broken links make a site look abandoned.',
+    fix: 'Point the link at the right page, or remove it. If the page moved, add a redirect from the old address.',
+  },
+  'resource-broken': {
+    category: 'links', severity: 'serious',
+    title: 'Missing image, script or style file',
+    why: 'Part of the page fails to load, so it looks or works wrong.',
+    fix: 'Fix the file path, or upload the missing file.',
+  },
+  'link-unreachable': {
+    category: 'links', severity: 'moderate', kind: 'review',
+    title: 'Link to a site that could not be reached',
+    why: 'The other site did not answer. It may be down for good, or it may just block scanners.',
+    fix: 'Open the link yourself. If it is dead, remove or replace it.',
+  },
+  'link-empty': {
+    category: 'links', severity: 'minor',
+    title: 'Link goes nowhere (href="#" or empty)',
+    why: 'A link that does nothing confuses everyone, and screen readers still announce it as a link.',
+    fix: 'Give it a real destination. If it runs a script, use a <button type="button"> instead.',
+  },
+  'link-javascript': {
+    category: 'links', severity: 'minor',
+    title: 'Link uses "javascript:" instead of an address',
+    why: 'These links fail when scripts are off or slow, cannot be opened in a new tab, and are not real links.',
+    fix: 'Use a <button type="button"> with an event listener, or a real href.',
+  },
+  'link-local': {
+    category: 'links', severity: 'serious',
+    title: 'Link points at a local or test address',
+    why: 'Links to localhost, file:// or a C:\\ path only work on the developer\'s computer.',
+    fix: 'Replace with the live address or a relative path.',
+  },
+
+  // ---- Search engines ----
+  'seo-title-length': {
+    category: 'search', severity: 'minor',
+    title: 'Page title is too short or too long',
+    why: 'Search results show about 50-60 characters. Short titles waste the space; long ones get cut off.',
+    fix: 'Write a unique title of 15-60 characters: what the page is, then the business name.',
+  },
+  'seo-description-missing': {
+    category: 'search', severity: 'moderate',
+    title: 'No meta description',
+    why: 'Search engines show the description under your link. Without one they pick random text from the page.',
+    fix: 'Add <meta name="description" content="..."> with 70-160 characters that sum up the page.',
+  },
+  'seo-description-length': {
+    category: 'search', severity: 'minor',
+    title: 'Meta description is too short or too long',
+    why: 'Very short descriptions get replaced by search engines; long ones are cut off.',
+    fix: 'Keep the description between 70 and 160 characters.',
+  },
+  'seo-multiple-h1': {
+    category: 'search', severity: 'minor',
+    title: 'More than one top-level heading (h1)',
+    why: 'One h1 tells search engines and screen-reader users what the page is about.',
+    fix: 'Keep one <h1> for the page topic. Change the others to <h2> or lower.',
+  },
+  'seo-canonical-missing': {
+    category: 'search', severity: 'minor',
+    title: 'No canonical address',
+    why: 'If a page can be reached at several addresses, search engines may split its ranking.',
+    fix: 'Add <link rel="canonical" href="https://your-site/page-address"> in the <head>.',
+  },
+  'seo-noindex': {
+    category: 'search', severity: 'serious', kind: 'review',
+    title: 'Page tells search engines not to list it',
+    why: 'A "noindex" tag hides the page from Google. Often left on by mistake after a site launch.',
+    fix: 'If the page should be found, remove "noindex" from the robots meta tag.',
+  },
+  'seo-duplicate-title': {
+    category: 'search', severity: 'moderate',
+    title: 'Same title used on several pages',
+    why: 'Search engines and screen-reader users cannot tell the pages apart.',
+    fix: 'Give each page its own title that describes that page.',
+  },
+  'seo-duplicate-description': {
+    category: 'search', severity: 'minor',
+    title: 'Same meta description used on several pages',
+    why: 'Copy-paste descriptions make every result look the same.',
+    fix: 'Write a short, unique description for each page.',
+  },
+  'seo-social-tags-missing': {
+    category: 'search', severity: 'minor',
+    title: 'No social sharing tags (Open Graph)',
+    why: 'When someone shares the page, Facebook, LinkedIn and messaging apps show no picture or a poor title.',
+    fix: 'Add og:title, og:description and og:image meta tags in the <head>.',
+  },
+  'seo-img-alt-filename': {
+    category: 'search', severity: 'minor',
+    title: 'Image alt text looks like a file name',
+    why: 'Alt text such as "IMG_2041.jpg" helps nobody: not screen readers, not search engines.',
+    fix: 'Describe what the image shows or does, in a few words.',
+    standards: ['WCAG 2.0 A 1.1.1'], wcagLevel: 'A',
+  },
+
+  // ---- Code standards ----
+  'std-doctype-missing': {
+    category: 'standards', severity: 'moderate',
+    title: 'Missing <!DOCTYPE html>',
+    why: 'Without it, browsers use "quirks mode" and lay the page out in old, inconsistent ways.',
+    fix: 'Put <!DOCTYPE html> as the very first line of the page.',
+  },
+  'std-charset-missing': {
+    category: 'standards', severity: 'moderate',
+    title: 'No character set declared',
+    why: 'Without <meta charset="utf-8">, accented letters and symbols can show as garbage.',
+    fix: 'Add <meta charset="utf-8"> as the first tag inside <head>.',
+  },
+  'std-deprecated-element': {
+    category: 'standards', severity: 'moderate',
+    title: 'Obsolete HTML element',
+    why: 'Tags like <font>, <center> and <marquee> were removed from HTML. They may stop working and often cause accessibility problems.',
+    fix: 'Replace with modern HTML and CSS (e.g. <center> -> CSS text-align; <font> -> CSS font rules).',
+  },
+  'std-deprecated-attribute': {
+    category: 'standards', severity: 'minor',
+    title: 'Obsolete layout attribute',
+    why: 'Attributes like align, bgcolor and valign are no longer part of HTML.',
+    fix: 'Move the styling into CSS and remove the attribute.',
+  },
+  'std-duplicate-id': {
+    category: 'standards', severity: 'moderate',
+    title: 'The same id is used more than once',
+    why: 'Labels, skip links and scripts find elements by id. Duplicates make them point at the wrong thing.',
+    fix: 'Make every id on the page unique.',
+    standards: ['WCAG 2.0 A 4.1.1 (obsolete in 2.2)'],
+  },
+  'std-inline-handler': {
+    category: 'standards', severity: 'minor',
+    title: 'Inline event handler (onclick= etc.)',
+    why: 'Script mixed into HTML is hard to maintain and blocks a strong Content Security Policy.',
+    fix: 'Move the code into a script file and attach it with addEventListener.',
+  },
+  'std-empty-src': {
+    category: 'standards', severity: 'moderate',
+    title: 'Empty src or href on a resource',
+    why: 'An empty src makes the browser request the page itself again, wasting time and bandwidth.',
+    fix: 'Remove the element or give it a real file address.',
+  },
+
+  // ---- Browsers & phones ----
+  'compat-viewport-missing': {
+    category: 'compatibility', severity: 'serious',
+    title: 'Not set up for phones (no viewport tag)',
+    why: 'Phones show a tiny zoomed-out desktop page. Over half of visitors use phones.',
+    fix: 'Add <meta name="viewport" content="width=device-width, initial-scale=1"> and make the layout responsive.',
+  },
+  'compat-plugin': {
+    category: 'compatibility', severity: 'serious',
+    title: 'Uses a browser plugin (Flash, Java, ActiveX)',
+    why: 'No modern browser runs plugins. This content is blank for everyone.',
+    fix: 'Replace with HTML5 video, images or JavaScript.',
+  },
+  'compat-mixed-content': {
+    category: 'compatibility', severity: 'serious',
+    title: 'Secure page loads files over insecure http://',
+    why: 'Browsers block or warn about insecure files on https pages, so images, scripts or styles go missing.',
+    fix: 'Change the file address to https:// (or a relative path).',
+  },
+  'compat-ie-only': {
+    category: 'compatibility', severity: 'minor',
+    title: 'Old Internet Explorer code',
+    why: 'X-UA-Compatible tags and IE conditional comments do nothing in today\'s browsers.',
+    fix: 'Remove them.',
+  },
+
+  // ---- Usability (speed) ----
+  'perf-page-heavy': {
+    category: 'usability', severity: 'moderate',
+    title: 'Page HTML is very large',
+    why: 'Over 1 MB of HTML loads slowly on phones and costs visitors data. It often means huge inline scripts or styles.',
+    fix: 'Move inline scripts and styles into files, remove unused markup, and split very long pages.',
+  },
+  'perf-render-blocking-script': {
+    category: 'usability', severity: 'minor',
+    title: 'Scripts block the page from showing',
+    why: 'Scripts in the <head> without async or defer stop the page from appearing until they download and run.',
+    fix: 'Add defer (or async) to these <script src> tags, or move them to the end of <body>.',
+  },
+  'perf-images-not-lazy': {
+    category: 'usability', severity: 'minor',
+    title: 'Many images load before they are needed',
+    why: 'Images far down the page all download at once, which slows the first view, especially on phones.',
+    fix: 'Add loading="lazy" to images that are below the first screen.',
+  },
+
+  // ---- Usability ----
+  'use-generic-link-text': {
+    category: 'usability', severity: 'moderate',
+    title: 'Vague link text ("click here", "read more")',
+    why: 'Screen-reader users often list all links. Ten links called "read more" tell them nothing. Search engines also use link text.',
+    fix: 'Say where the link goes: "Read more about our pricing" (or add visually hidden text / aria-label that includes the visible words).',
+    standards: ['WCAG 2.0 A 2.4.4'], wcagLevel: 'A',
+  },
+  'use-img-no-size': {
+    category: 'usability', severity: 'minor',
+    title: 'Image has no width and height',
+    why: 'The page jumps around while images load, so people click the wrong thing.',
+    fix: 'Add width and height attributes matching the image\'s real size (CSS can still resize it).',
+  },
+  'use-no-favicon': {
+    category: 'usability', severity: 'minor',
+    title: 'No site icon (favicon) declared',
+    why: 'Browser tabs and bookmarks show a blank icon.',
+    fix: 'Add <link rel="icon" href="/favicon.png"> in the <head>.',
+  },
+
+  // ---- AI search & agents ----
+  'ai-no-structured-data': {
+    category: 'ai', severity: 'moderate',
+    title: 'No structured data (schema.org) on the page',
+    why: 'AI search (ChatGPT, Google AI answers, Perplexity) and shopping agents rely on structured data to know what a page is: a product, its price and stock, your business, opening hours.',
+    fix: 'Add a JSON-LD <script type="application/ld+json"> block using schema.org: Organization or LocalBusiness on the home page, Product with offers (price, availability) on product pages, BreadcrumbList on inner pages. Most shop platforms have a setting or app for this.',
+  },
+  'ai-structured-data-invalid': {
+    category: 'ai', severity: 'serious',
+    title: 'Structured data is broken',
+    why: 'A JSON-LD block that is not valid JSON is ignored completely by search engines and AI tools.',
+    fix: 'Fix the JSON (missing commas, quotes or brackets). Check it with Google\'s Rich Results Test or validator.schema.org.',
+  },
+  'ai-product-no-offer': {
+    category: 'ai', severity: 'moderate',
+    title: 'Product data has no price or availability',
+    why: 'Shopping agents and AI answers cannot recommend a product when they cannot see its price and whether it is in stock.',
+    fix: 'Add "offers" to the Product JSON-LD with price, priceCurrency and availability (e.g. https://schema.org/InStock).',
+  },
+  'ai-js-only-content': {
+    category: 'ai', severity: 'serious',
+    title: 'Page content only appears after JavaScript runs',
+    why: 'Many AI crawlers read the raw HTML and do not run JavaScript. If the text is built by scripts, they see an almost empty page.',
+    fix: 'Render the main content on the server (server-side rendering or static generation) so it is in the HTML that is sent.',
+  },
+  'ai-noai-tag': {
+    category: 'ai', severity: 'moderate', kind: 'review',
+    title: 'Page asks AI tools not to use it',
+    why: 'A robots meta tag with noai, noimageai or nosnippet keeps the page out of AI answers and search snippets. Fine if that is what you want.',
+    fix: 'If you want to appear in AI search, remove noai / noimageai / nosnippet from the robots meta tag.',
+  },
+  'ai-robots-blocks-ai': {
+    category: 'ai', severity: 'serious', kind: 'review',
+    title: 'robots.txt blocks AI search crawlers',
+    why: 'Your robots.txt tells AI crawlers to stay out, so ChatGPT search, Perplexity, Claude and Google AI features cannot read or recommend your site.',
+    fix: 'If you want to show up in AI search, remove the Disallow: / lines for these crawlers in robots.txt (on Shopify: edit robots.txt.liquid; on WordPress: your SEO plugin).',
+  },
+  'ai-no-llms-txt': {
+    category: 'ai', severity: 'minor',
+    title: 'No llms.txt file',
+    why: 'llms.txt is a new, optional file that gives AI tools a short, plain summary of your site and links to its key pages. Few sites have one yet; it is cheap to add.',
+    fix: 'Add /llms.txt: a Markdown file with your business name, a one-paragraph summary, and lists of links to your most important pages (see llmstxt.org).',
+  },
+  'ai-no-sitemap': {
+    category: 'ai', severity: 'moderate',
+    title: 'No sitemap found',
+    why: 'Search engines and AI crawlers use sitemap.xml to find every page. Without it, pages deep in the site can be missed.',
+    fix: 'Publish /sitemap.xml (most platforms make one automatically) and add a "Sitemap:" line to robots.txt.',
+  },
+
+  // ---- Privacy & security ----
+  'priv-http-page': {
+    category: 'privacy', severity: 'serious',
+    title: 'Page is not secure (http, not https)',
+    why: 'Browsers mark the page "Not secure". Anything typed can be read on the way.',
+    fix: 'Turn on HTTPS for the whole site and redirect http to https.',
+  },
+  'priv-insecure-form': {
+    category: 'privacy', severity: 'critical',
+    title: 'Form sends data over insecure http://',
+    why: 'Names, emails and passwords sent this way can be read by anyone on the network.',
+    fix: 'Change the form action to an https:// address.',
+  },
+  'priv-trackers': {
+    category: 'privacy', severity: 'moderate', kind: 'review',
+    title: 'Third-party tracking scripts found',
+    why: 'Privacy laws (GDPR, CCPA and US state laws) need you to disclose tracking, and some need consent first.',
+    fix: 'List these services in your privacy policy. Where needed, load them only after the visitor agrees (cookie consent).',
+  },
+  'priv-no-policy-link': {
+    category: 'privacy', severity: 'moderate',
+    title: 'No privacy policy link found',
+    why: 'The page collects data (forms or trackers) but no link to a privacy policy was found.',
+    fix: 'Add a "Privacy policy" link, usually in the footer of every page.',
+  },
+  'priv-target-blank-opener': {
+    category: 'privacy', severity: 'minor',
+    title: 'New-tab link to another site without rel="noopener"',
+    why: 'In older browsers the other site can control your page ("tab-nabbing").',
+    fix: 'Add rel="noopener noreferrer" to links that use target="_blank".',
+  },
+
+  // ---- Accessibility: structure and colour ----
+  'a11y-table-no-headers': {
+    category: 'accessibility', severity: 'moderate',
+    title: 'Table has no header cells',
+    why: 'Screen readers read a table cell by cell. Without <th> header cells, a blind visitor hears numbers with no idea which row or column they belong to. If the table is only there for layout, it must say so.',
+    fix: 'For a data table, make the first row (and/or first column) <th scope="col"> / <th scope="row"> cells. For a table used only to place things on the page, add role="presentation" or rebuild it with CSS.',
+    standards: ['WCAG 2.0 A 1.3.1'], wcagLevel: 'A',
+  },
+  'a11y-css-text': {
+    category: 'accessibility', severity: 'moderate',
+    title: 'Words added by the style sheet, not the page',
+    why: 'Text put on the page with CSS ::before / ::after is skipped by some screen readers, cannot be selected or translated, and disappears when people use their own colours and fonts.',
+    fix: 'Put real words in the HTML. Use CSS generated content only for decoration (icons, quote marks), and hide decoration from screen readers.',
+    standards: ['WCAG 2.0 A 1.3.1'], wcagLevel: 'A',
+  },
+  'a11y-link-colour-only': {
+    category: 'accessibility', severity: 'serious',
+    title: 'Link inside text is shown by colour only',
+    why: 'The link has no underline or other mark, so people who cannot tell colours apart cannot find it. Colour alone is allowed only when the link colour has 3:1 contrast with the text around it AND an underline or similar appears on hover and keyboard focus.',
+    fix: 'Underline links that sit inside sentences (text-decoration: underline). Or make the link colour 3:1 against the nearby text and add an underline on :hover and :focus.',
+    standards: ['WCAG 2.0 A 1.4.1', 'WCAG technique G183'], wcagLevel: 'A', commonlyCited: true,
+  },
+
+  // ---- Browsers & phones: CSS support ----
+  'compat-css-feature': {
+    category: 'compatibility', severity: 'minor',
+    title: 'Style uses a feature some browsers do not support',
+    why: 'Older iPhones, iPads and some other browsers ignore the style, so that part of the page looks different or breaks there.',
+    fix: 'Add the browser-prefixed version next to it (e.g. -webkit-backdrop-filter before backdrop-filter), or give a simple fallback style first.',
+  },
+
+  // ---- Code standards: HTML ----
+  'std-link-as-not-preload': {
+    category: 'standards', severity: 'minor',
+    title: '"as" attribute on a <link> that is not a preload',
+    why: 'The HTML rules allow as="..." only on <link rel="preload"> or rel="modulepreload". Elsewhere browsers ignore it, and validators report an error.',
+    fix: 'Remove the as attribute, or change rel to "preload" if the file really should load early. Often a plugin or theme setting adds it.',
+    standards: ['HTML standard'],
+  },
+  'std-meta-http-equiv-invalid': {
+    category: 'standards', severity: 'minor',
+    title: '<meta http-equiv> with a value HTML does not define',
+    why: 'Only a few http-equiv values are part of HTML (content-type, content-language, default-style, refresh, x-ua-compatible, content-security-policy). Others are ignored by some browsers and flagged by validators.',
+    fix: 'Remove the tag, or send the setting as a real HTTP header from the server instead.',
+    standards: ['HTML standard'],
+  },
+  'std-script-type-invalid': {
+    category: 'standards', severity: 'minor',
+    title: 'Script type is not a valid type',
+    why: 'A <script type="..."> must be a MIME type (like application/json), "module", "importmap" or "speculationrules". Anything else is not valid HTML.',
+    fix: 'Use a correct type, or leave type out for normal JavaScript.',
+    standards: ['HTML standard'],
+  },
+  'std-attr-not-allowed': {
+    category: 'standards', severity: 'minor',
+    title: 'Form field has an attribute that does not work with its type',
+    why: 'For example maxlength only works on text-type fields. On a number field browsers ignore it, so the limit you expect is not there.',
+    fix: 'Remove the attribute, or use the right one for the type (e.g. max="99" on a number field instead of maxlength).',
+    standards: ['HTML standard'],
+  },
+  'std-style-in-body': {
+    category: 'standards', severity: 'minor',
+    title: '<style> block inside the page body',
+    why: 'HTML allows <style> only in the <head>. In the body it can make the page flash or change look while loading, and it is not valid HTML.',
+    fix: 'Move the styles into the <head> or into the site\'s style sheet. Widgets and plugins often add these; check their settings.',
+    standards: ['HTML standard'],
+  },
+  'std-select-many-selected': {
+    category: 'standards', severity: 'minor',
+    title: 'Drop-down list has more than one option pre-selected',
+    why: 'A drop-down that allows only one choice cannot have two pre-selected options. Browsers pick one and ignore the rest, so the shown default may be wrong.',
+    fix: 'Keep selected on one option only, or add the multiple attribute if several choices are allowed.',
+    standards: ['HTML standard'],
+  },
+
+  // ---- Code standards: CSS ----
+  'std-css-parse-error': {
+    category: 'standards', severity: 'minor',
+    title: 'Style sheet has a syntax error',
+    why: 'A missing brace, colon or quote makes browsers skip the broken part, and sometimes the rules after it too.',
+    fix: 'Open the style sheet at the line shown and fix the typo.',
+    standards: ['CSS standard'],
+  },
+  'std-css-charset-misplaced': {
+    category: 'standards', severity: 'minor',
+    title: '@charset in the wrong place',
+    why: '@charset only works as the very first thing in a separate .css file. Inside a <style> block or further down a file it is ignored and is not valid.',
+    fix: 'Remove the @charset line (the page\'s own charset applies), or move it to the first line of the .css file.',
+    standards: ['CSS standard'],
+  },
+  'std-css-invalid-selector': {
+    category: 'standards', severity: 'minor',
+    title: 'Style rule with a broken selector',
+    why: 'If a selector has a mistake, the browser throws away the whole rule, so those styles never apply.',
+    fix: 'Fix the selector at the line shown. If it lists several selectors, one bad one breaks them all; split them up.',
+    standards: ['CSS standard'],
+  },
+  'std-css-invalid-value': {
+    category: 'standards', severity: 'minor',
+    title: 'Style has a value the browser does not accept',
+    why: 'A wrong value (a typo, missing quotes, a missing part, a number where a word is needed) makes the browser ignore that line of style.',
+    fix: 'Fix the value at the line shown, or remove the line if it does nothing.',
+    standards: ['CSS standard'],
+  },
+  'std-css-unknown-property': {
+    category: 'standards', severity: 'minor',
+    title: 'Style uses a property that does not exist',
+    why: 'Browsers ignore properties they do not know. It is often a typo or an old hack.',
+    fix: 'Fix the spelling, or remove the line.',
+    standards: ['CSS standard'],
+  },
+  'std-css-vendor-prefix': {
+    category: 'standards', severity: 'minor', kind: 'review',
+    title: 'Browser-prefixed style with no standard version',
+    why: 'Styles that start with -webkit-, -moz- or -ms- were for old browsers. Without the standard property next to them, newer browsers may skip the style.',
+    fix: 'Add the standard property after the prefixed one (e.g. justify-content after -webkit-justify-content), or remove the prefixed one if it is no longer needed.',
+    standards: ['CSS standard'],
+  },
+
+  // ---- Usability / readability ----
+  'use-underline-not-link': {
+    category: 'usability', severity: 'minor',
+    title: 'Underlined text that is not a link',
+    why: 'On the web, underline means "link". Visitors click underlined words and think the link is broken when nothing happens.',
+    fix: 'Use bold or italic for emphasis instead of underline (replace <u> with <strong> or <em>).',
+  },
+  'use-no-search': {
+    category: 'usability', severity: 'minor', kind: 'review',
+    title: 'No search box on the page',
+    why: 'Many visitors look for a search box first. Without one, people who cannot find a page in the menu leave.',
+    fix: 'Add a site search box to the header (most site builders and WordPress themes have a search block or widget).',
+  },
+  'use-short-select': {
+    category: 'usability', severity: 'minor', kind: 'review',
+    title: 'Drop-down list with only a few choices',
+    why: 'With six or fewer options, radio buttons are faster: people see every choice at once, with one click instead of two.',
+    fix: 'Consider radio buttons for short lists. Keep the drop-down if space is tight.',
+  },
+  'use-small-body-text': {
+    category: 'usability', severity: 'minor', kind: 'review',
+    title: 'Body text smaller than 16px (12pt)',
+    why: 'Paragraph text below 16px is harder to read, especially on phones and for older visitors.',
+    fix: 'Set paragraph text to at least 16px (1rem) in the theme or block settings.',
+  },
+  'use-long-bold': {
+    category: 'usability', severity: 'minor', kind: 'review',
+    title: 'Long stretch of bold text',
+    why: 'Bold works for a few words. A whole bold sentence is slower to read and the emphasis stops standing out.',
+    fix: 'Bold only the key words, or turn the sentence into a short heading or a highlighted note.',
+  },
+  'use-long-italic': {
+    category: 'usability', severity: 'minor', kind: 'review',
+    title: 'Long stretch of italic text',
+    why: 'Italic letters are harder to read in long runs, especially for people with dyslexia or low vision.',
+    fix: 'Keep italic for a few words. Use normal text for whole sentences.',
+  },
+  'use-spelling': {
+    category: 'usability', severity: 'minor', kind: 'review',
+    title: 'Possible spelling mistakes',
+    why: 'Typos make a business look careless, and misspelled words are harder for screen readers and translation tools. Trade words and names are often flagged too, so check each one.',
+    fix: 'Fix real typos. Ignore correct trade words and names.',
+  },
+
+  // ---- keyboard test (run on a few pages of each layout)
+  'kb-not-reachable': {
+    category: 'accessibility', severity: 'serious',
+    title: 'Control the keyboard cannot reach',
+    why: 'This element works like a button or link, but the Tab key skips it. People who cannot use a mouse (many blind, low-vision and motor-impaired visitors) can never use it.',
+    fix: 'Use a real <button> or <a href> for it. If that is not possible, add tabindex="0" and make Enter and Space do the same as a click.',
+    standards: ['WCAG 2.0 A 2.1.1'], wcagLevel: 'A', commonlyCited: true,
+  },
+  'kb-pointer-only': {
+    category: 'accessibility', severity: 'serious', kind: 'review',
+    title: 'Looks clickable, but the keyboard cannot reach it',
+    why: 'The mouse pointer turns into a hand here, so it probably does something when clicked. The Tab key never reaches it, so keyboard users cannot do the same thing.',
+    fix: 'Check what clicking it does. If it does something, make it a real <button> or <a href> (or wrap it in one). If it does nothing, remove cursor: pointer.',
+    standards: ['WCAG 2.0 A 2.1.1'], wcagLevel: 'A',
+  },
+  'kb-hidden-focus': {
+    category: 'accessibility', severity: 'serious',
+    title: 'Keyboard focus goes to something you cannot see',
+    why: 'The Tab key stops on links or controls that are hidden (a closed menu, an off-screen panel). Keyboard users press Tab and focus disappears; they lose their place and must press Tab many times to get past.',
+    fix: 'When a menu or panel is closed, take it out of the Tab order too: display: none, visibility: hidden, the hidden or inert attribute. If it is meant to appear on focus (a "skip to content" link), make sure it moves into view on :focus.',
+    standards: ['WCAG 2.0 A 2.4.3', 'WCAG 2.0 AA 2.4.7'], wcagLevel: 'AA', commonlyCited: true,
+  },
+  'kb-hover-menu': {
+    category: 'accessibility', severity: 'serious',
+    title: 'Sub-menu opens only with a mouse',
+    why: 'This menu opens when the mouse hovers over it. Keyboard users cannot open it, so they cannot reach the pages inside it.',
+    fix: 'Open the sub-menu on keyboard focus too (CSS :focus-within), or add a button next to the menu item that opens and closes it, with aria-expanded.',
+    standards: ['WCAG 2.0 A 2.1.1'], wcagLevel: 'A', commonlyCited: true,
+  },
+  'kb-skip-broken': {
+    category: 'accessibility', severity: 'moderate',
+    title: '"Skip to content" link goes nowhere',
+    why: 'A skip link lets keyboard and screen reader users jump past the menu. This one points to a place that is not on the page, so it does nothing.',
+    fix: 'Give the main content area the id the link points to (for example <main id="content">), or change the link to the id that is there.',
+    standards: ['WCAG 2.0 A 2.4.1'], wcagLevel: 'A',
+  },
+  'kb-order-jump': {
+    category: 'accessibility', severity: 'moderate', kind: 'review',
+    title: 'Tab order jumps back up the page',
+    why: 'Pressing Tab should move through the page in the order you read it. Here focus jumps far back up the page, which is confusing, especially for people who zoom in and only see part of the screen.',
+    fix: 'Make the order in the HTML match the order on screen. Avoid tabindex values above 0, and CSS that moves things far from their place in the HTML (order, absolute positions).',
+    standards: ['WCAG 2.0 A 2.4.3'], wcagLevel: 'A',
+  },
+  'kb-tab-takeover': {
+    category: 'accessibility', severity: 'serious', kind: 'review',
+    title: 'The page takes over the Tab key',
+    why: 'The page\'s own code cancels the Tab key here. If it does not move focus on correctly, keyboard users get stuck (a keyboard trap).',
+    fix: 'Press Tab and Shift+Tab through this part of the page by hand. Make sure focus always moves on and never gets stuck. Only pop-up dialogs should keep focus inside, and Esc must close them.',
+    standards: ['WCAG 2.0 A 2.1.2'], wcagLevel: 'A',
+  },
+};

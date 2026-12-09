@@ -1,0 +1,212 @@
+//! Network side of a scan: downloads pages and checks links. Runs in Rust,
+//! so there are no browser cross-site limits and it can run for hours.
+
+use futures::stream::{self, StreamExt};
+use serde::Serialize;
+use std::time::{Duration, Instant};
+use tokio::sync::Mutex;
+
+const MAX_HTML_BYTES: usize = 6 * 1024 * 1024;
+const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 SiteAccessibilityScanner/0.2";
+
+pub struct Net {
+    client: reqwest::Client,
+    /// Speed limit: the gap between two requests to the same site, and when each site's next may start.
+    pace: Mutex<Pace>,
+}
+
+struct Pace {
+    gap: Duration,
+    chosen: Duration,
+    next: std::collections::HashMap<String, Instant>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchResult {
+    pub status: u16,
+    pub final_url: String,
+    pub content_type: String,
+    pub html: Option<String>,
+    pub bytes: usize,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct LinkStatus {
+    pub url: String,
+    pub status: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl Net {
+    pub fn new() -> Self {
+        let client = reqwest::Client::builder()
+            .user_agent(USER_AGENT)
+            .cookie_store(true)
+            .redirect(reqwest::redirect::Policy::limited(10))
+            .connect_timeout(Duration::from_secs(20))
+            .timeout(Duration::from_secs(90))
+            .pool_max_idle_per_host(8)
+            .build()
+            .expect("http client");
+        Net { client, pace: Mutex::new(Pace { gap: Duration::from_millis(1000), chosen: Duration::from_millis(1000), next: Default::default() }) }
+    }
+
+    /// Sets the speed limit in requests per second (e.g. 0.5, 1, 3, 8).
+    pub async fn set_speed(&self, per_second: f64) {
+        let gap = Duration::from_secs_f64(1.0 / per_second.clamp(0.1, 50.0));
+        let mut p = self.pace.lock().await;
+        p.gap = gap;
+        p.chosen = gap;
+    }
+
+    /// Waits for this request's turn under the speed limit. Each website has its own
+    /// queue, so checking links to other sites does not slow down your own site's scan.
+    async fn wait_turn(&self, url: &str) {
+        let host = url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
+        let at = {
+            let mut p = self.pace.lock().await;
+            let now = Instant::now();
+            let gap = p.gap;
+            let slot = p.next.entry(host).or_insert(now);
+            let at = if *slot > now { *slot } else { now };
+            *slot = at + gap;
+            at
+        };
+        tokio::time::sleep_until(at.into()).await;
+    }
+
+    /// The site pushed back: slow everything down (up to one request every 10 seconds).
+    async fn slow_down(&self) {
+        let mut p = self.pace.lock().await;
+        p.gap = (p.gap * 2).clamp(Duration::from_secs(2), Duration::from_secs(10));
+    }
+
+    /// Current gap between requests, so the screen can say when the scanner slowed itself down.
+    pub async fn current_gap_ms(&self) -> (u64, u64) {
+        let p = self.pace.lock().await;
+        (p.gap.as_millis() as u64, p.chosen.as_millis() as u64)
+    }
+
+    /// Sends a request, waiting and retrying when the server says "too many requests".
+    async fn send(&self, method: reqwest::Method, url: &str) -> Result<reqwest::Response, String> {
+        let mut wait = 5u64;
+        for attempt in 0..4 {
+            self.wait_turn(url).await;
+            let res = self
+                .client
+                .request(method.clone(), url)
+                .header("accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+                .send()
+                .await;
+            match res {
+                Ok(r) if (r.status().as_u16() == 429 || r.status().as_u16() == 503) && attempt < 3 => {
+                    self.slow_down().await;
+                    let after = r
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| v.trim().parse::<u64>().ok())
+                        .unwrap_or(wait)
+                        .min(120);
+                    tokio::time::sleep(Duration::from_secs(after)).await;
+                    wait *= 3;
+                }
+                Ok(r) => return Ok(r),
+                Err(e) if attempt < 1 && (e.is_timeout() || e.is_connect()) => {
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                }
+                Err(e) => return Err(short_error(&e)),
+            }
+        }
+        Err("server kept saying it was busy".into())
+    }
+
+    /// Downloads a style sheet (or other small text file). None if it fails or is huge.
+    pub async fn fetch_text(&self, url: &str) -> Option<String> {
+        let r = self.send(reqwest::Method::GET, url).await.ok()?;
+        if !r.status().is_success() {
+            return None;
+        }
+        let text = r.text().await.ok()?;
+        (text.len() <= 3 * 1024 * 1024).then_some(text)
+    }
+
+    pub async fn fetch_page(&self, url: &str) -> FetchResult {
+        match self.send(reqwest::Method::GET, url).await {
+            Err(error) => FetchResult { status: 0, final_url: url.into(), content_type: String::new(), html: None, bytes: 0, error: Some(error) },
+            Ok(r) => {
+                let status = r.status().as_u16();
+                let final_url = r.url().to_string();
+                let content_type = r
+                    .headers()
+                    .get("content-type")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                let is_html = content_type.contains("html") || content_type.is_empty();
+                if !is_html {
+                    return FetchResult { status, final_url, content_type, html: None, bytes: 0, error: None };
+                }
+                match r.text().await {
+                    Ok(mut text) => {
+                        let bytes = text.len();
+                        if text.len() > MAX_HTML_BYTES {
+                            let mut cut = MAX_HTML_BYTES;
+                            while !text.is_char_boundary(cut) {
+                                cut -= 1;
+                            }
+                            text.truncate(cut);
+                        }
+                        FetchResult { status, final_url, content_type, html: Some(text), bytes, error: None }
+                    }
+                    Err(e) => FetchResult { status, final_url, content_type, html: None, bytes: 0, error: Some(short_error(&e)) },
+                }
+            }
+        }
+    }
+
+    async fn probe(&self, url: &str) -> LinkStatus {
+        let mut last_note = None;
+        for method in [reqwest::Method::HEAD, reqwest::Method::GET] {
+            match self.send(method.clone(), url).await {
+                Ok(r) => {
+                    let s = r.status().as_u16();
+                    // Many servers refuse HEAD; ask again with GET before calling it broken.
+                    if method == reqwest::Method::HEAD && s >= 400 {
+                        continue;
+                    }
+                    if s == 403 || s == 999 || s == 429 {
+                        return LinkStatus { url: url.into(), status: 200, note: Some(format!("answered {s} (blocks link checkers)")) };
+                    }
+                    return LinkStatus { url: url.into(), status: s, note: None };
+                }
+                Err(e) => last_note = Some(e),
+            }
+        }
+        LinkStatus { url: url.into(), status: 0, note: last_note.or(Some("could not connect".into())) }
+    }
+
+    pub async fn check_links(&self, urls: Vec<String>, concurrency: usize) -> Vec<LinkStatus> {
+        stream::iter(urls)
+            .map(|u| async move { self.probe(&u).await })
+            .buffer_unordered(concurrency.clamp(1, 16))
+            .collect()
+            .await
+    }
+}
+
+fn short_error(e: &reqwest::Error) -> String {
+    if e.is_timeout() {
+        "timed out".into()
+    } else if e.is_connect() {
+        "could not connect".into()
+    } else if e.is_redirect() {
+        "too many redirects".into()
+    } else {
+        let s = e.to_string();
+        s.chars().take(160).collect()
+    }
+}

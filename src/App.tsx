@@ -1,0 +1,242 @@
+import { useEffect, useRef, useState } from 'react';
+import { go, Icon, ToastProvider, useRoute } from './ui/common';
+import { ScanProvider, useScan } from './scan/controller';
+import { SCOPE_LABEL, type Scope } from './scan/crawler';
+import { isDesktop } from './desktop';
+import { HomeView } from './views/HomeView';
+import { ScanProgressView } from './views/ScanProgressView';
+import { OptionsView } from './views/OptionsView';
+import { ReportView } from './views/ReportView';
+import { ReportsView } from './views/ReportsView';
+import { ScheduleView } from './views/ScheduleView';
+import { GuideView } from './views/GuideView';
+
+const INSTALLER = 'download/SiteAccessibilityScanner-setup.exe';
+
+const TITLES: Record<string, string> = {
+  '': 'Start',
+  scan: 'Scan in progress',
+  options: 'Scan options',
+  reports: 'Saved reports',
+  report: 'Report',
+  schedule: 'Scheduled scans',
+  guide: 'Guide',
+};
+
+const SCOPES: { id: Scope; label: string }[] = [
+  { id: 'site', label: 'Whole site' },
+  { id: 'folder', label: 'This folder only' },
+  { id: 'page', label: 'One page' },
+  { id: 'links', label: 'Page + its links' },
+];
+
+export function App() {
+  return (
+    <ToastProvider>
+      <ScanProvider>
+        <Shell />
+      </ScanProvider>
+    </ToastProvider>
+  );
+}
+
+function Shell() {
+  const route = useRoute();
+  const top = route[0] ?? '';
+  const scan = useScan();
+  useEffect(() => {
+    document.title = `${TITLES[top] ?? 'Start'} | Site Accessibility Scanner`;
+  }, [top]);
+
+  let view;
+  switch (top) {
+    case 'scan':
+      view = scan.running ? <ScanProgressView /> : <HomeView />;
+      break;
+    case 'options':
+      view = <OptionsView />;
+      break;
+    case 'report':
+      view = <ReportView id={route[1] ?? ''} />;
+      break;
+    case 'reports':
+      view = <ReportsView />;
+      break;
+    case 'schedule':
+      view = <ScheduleView />;
+      break;
+    case 'guide':
+      view = <GuideView />;
+      break;
+    default:
+      view = <HomeView />;
+  }
+
+  return (
+    <div className={'shell' + (isDesktop ? '' : ' preview')}>
+      <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus(); }}>
+        Skip to main content
+      </a>
+      {!isDesktop && <PreviewBanner />}
+      <Toolbar />
+      <Sidebar top={top} reportId={top === 'report' ? route[1] : undefined} />
+      <main id="main" tabIndex={-1} className={'workspace' + (top === 'scan' && scan.running ? ' scanning' : '')}>
+        <PreviewStage mini={top !== 'scan'} />
+        <div className="workspace-inner">{view}</div>
+      </main>
+      <StatusBar />
+    </div>
+  );
+}
+
+/** Shown only when the screens are opened in a web browser instead of the desktop app. */
+function PreviewBanner() {
+  const [ready, setReady] = useState<boolean | null>(null);
+  useEffect(() => {
+    fetch(INSTALLER, { method: 'HEAD' }).then((r) => setReady(r.ok), () => setReady(false));
+  }, []);
+  return (
+    <div className="preview-banner" role="note">
+      <Icon name="device" />
+      <span className="grow">
+        <b>This is a preview in your web browser.</b> Site Accessibility Scanner is a Windows desktop app. Long scans, pause and resume, scheduling and email only work in the app.
+      </span>
+      {ready ? (
+        <a className="btn btn-primary btn-sm" href={INSTALLER} download>
+          <Icon name="download" /> Get the Windows app
+        </a>
+      ) : (
+        <span className="faint">The Windows installer has not been built yet.</span>
+      )}
+    </div>
+  );
+}
+
+function Toolbar() {
+  const scan = useScan();
+  return (
+    <header className="toolbar">
+      <a className="brand" href="#/" aria-label="Site Accessibility Scanner, start page">
+        <span className="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#062823" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="10.5" cy="10.5" r="6" />
+            <path d="m15 15 5 5M8 10.7l1.8 1.8 3.2-3.5" />
+          </svg>
+        </span>
+        <span className="brand-name">Site Accessibility Scanner</span>
+      </a>
+      <form className="address" onSubmit={(e) => { e.preventDefault(); scan.startCheck(); }} role="search" aria-label="Website to check">
+        <label htmlFor="scope" className="sr-only">How much to check</label>
+        <select id="scope" className="scope-select" value={scan.scope} onChange={(e) => scan.setScope(e.target.value as Scope)} disabled={scan.running}>
+          {SCOPES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+        </select>
+        <span className="address-divider" aria-hidden="true" />
+        <Icon name="globe" />
+        <label htmlFor="address" className="sr-only">Website address</label>
+        <input
+          id="address"
+          type="text"
+          inputMode="url"
+          autoComplete="url"
+          spellCheck={false}
+          placeholder="Type your website address, e.g. https://www.your-business.com"
+          value={scan.address}
+          onChange={(e) => scan.setAddress(e.target.value)}
+          disabled={scan.running}
+        />
+      </form>
+      <button className="btn btn-primary" type="button" onClick={() => (scan.running ? go('scan') : scan.startCheck())}>
+        <Icon name={scan.running ? 'clock' : 'play'} /> {scan.running ? 'View scan' : 'Start check'}
+      </button>
+    </header>
+  );
+}
+
+function Sidebar({ top }: { top: string; reportId?: string }) {
+  const scan = useScan();
+  const s = scan.stats;
+  const pct = s && s.linksFound ? Math.min(99, Math.floor((s.linksDone / s.linksFound) * 100)) : 0;
+  const nav = (path: string, label: string, icon: string, hint?: string) => (
+    <a href={'#/' + path} className="rail-link" aria-current={top === path || (path === 'reports' && top === 'report') || (path === '' && top === 'scan') ? 'page' : undefined}>
+      <span className="rail-icon" aria-hidden="true"><Icon name={icon} /></span>
+      <span className="rail-text">
+        <b>{label}</b>
+        {hint && <small>{hint}</small>}
+      </span>
+    </a>
+  );
+  return (
+    <nav className="sidebar rail" aria-label="Main">
+      <div className="rail-group">
+        <span className="rail-heading">Check</span>
+        {nav('', 'New scan', 'search', 'A site, files or HTML')}
+        {nav('options', 'Scan options', 'gear', 'Rules, speed, pages')}
+      </div>
+      <div className="rail-group">
+        <span className="rail-heading">Results</span>
+        {nav('reports', 'Reports', 'list', 'Saved scans and fix plans')}
+      </div>
+      <div className="rail-group">
+        <span className="rail-heading">Automate</span>
+        {nav('schedule', 'Schedule', 'clock', 'Timed scans, email, chat')}
+      </div>
+      <div className="rail-group">
+        <span className="rail-heading">Help</span>
+        {nav('guide', 'Guide', 'book', 'How it all works')}
+      </div>
+      <div className="side-foot">
+        {scan.running ? (
+          <button type="button" className="rail-scan" onClick={() => go('scan')}>
+            <span className="rail-scan-top"><b>{s?.paused ? 'Scan paused' : 'Scanning'}</b><span>{pct}%</span></span>
+            <span className="rail-scan-bar" aria-hidden="true"><i style={{ width: pct + '%' }} /></span>
+            <small>{(s?.pagesDone ?? 0).toLocaleString()} pages checked</small>
+          </button>
+        ) : (
+          <span className="pill"><span className="dot" aria-hidden="true" /> Free and open source</span>
+        )}
+        {!isDesktop && <span className="faint" style={{ fontSize: '0.78rem' }}>Browser preview. Get the desktop app for long scans.</span>}
+      </div>
+    </nav>
+  );
+}
+
+/** The frame pages are checked in. Big under the scan bar, small in a corner elsewhere. */
+function PreviewStage({ mini }: { mini: boolean }) {
+  const scan = useScan();
+  const ref = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(0.5);
+  useEffect(() => {
+    scan.registerHost(ref.current);
+    return () => scan.registerHost(null);
+  }, [scan]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setScale(Math.max(0.15, el.clientWidth / 1280)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <div className={'preview-stage' + (scan.running ? (mini ? ' mini' : ' full') : ' idle')} aria-hidden="true" style={{ ['--scale' as string]: scale }} onClick={() => mini && scan.running && go('scan')}>
+      {scan.running && !mini && <div className="preview-addr">{scan.stats?.current || scan.label}</div>}
+      <div ref={ref} className="preview-host" />
+      {scan.running && mini && <span className="preview-label">Scan running. Click to see it.</span>}
+      {scan.running && !mini && <span className="preview-live">Live: the page being checked</span>}
+    </div>
+  );
+}
+
+function StatusBar() {
+  const scan = useScan();
+  const s = scan.stats;
+  const pct = s && s.linksFound ? Math.min(s.phase === 'done' ? 100 : 99, Math.floor((s.linksDone / s.linksFound) * 100)) : 0;
+  return (
+    <footer className="statusbar">
+      <span className="grow status-text" aria-live="off">
+        {scan.running && s ? (s.paused ? 'Paused' : s.status) : scan.scheduled ? 'Scheduled scan' : 'Ready'}
+      </span>
+      {scan.running && <span className="status-meta">{SCOPE_LABEL[scan.scope] && scan.scanType}</span>}
+      <span className="status-bar" aria-hidden="true"><i style={{ width: (scan.running ? pct : 0) + '%' }} /></span>
+    </footer>
+  );
+}

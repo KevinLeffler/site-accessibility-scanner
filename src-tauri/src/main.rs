@@ -1,0 +1,264 @@
+// Site Accessibility Scanner desktop app.
+// Rust does the long-running work (downloading pages, checking links, saving
+// reports and resume points, scheduling, email); the window shows the screens
+// and runs the page checks in a locked-down frame.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod net;
+mod sched;
+mod store;
+
+use sched::{Awake, EmailSettings, LaunchJob, NewSchedule, OutFile, ScheduleRow};
+use std::path::PathBuf;
+use std::sync::Mutex;
+use tauri::{Manager, State};
+use tauri_plugin_dialog::DialogExt;
+
+struct App {
+    net: net::Net,
+    store: store::Store,
+    awake: Mutex<Awake>,
+    launch: Mutex<Option<LaunchJob>>,
+}
+
+// ---------------- scanning ----------------
+
+#[tauri::command]
+async fn fetch_page(app: State<'_, App>, url: String) -> Result<net::FetchResult, String> {
+    Ok(app.net.fetch_page(&url).await)
+}
+
+#[tauri::command]
+async fn fetch_text(app: State<'_, App>, url: String) -> Result<Option<String>, String> {
+    Ok(app.net.fetch_text(&url).await)
+}
+
+#[tauri::command]
+async fn check_links(app: State<'_, App>, urls: Vec<String>, concurrency: Option<usize>) -> Result<Vec<net::LinkStatus>, String> {
+    Ok(app.net.check_links(urls, concurrency.unwrap_or(8)).await)
+}
+
+/// Speed limit for downloads and link checks, in requests per second.
+#[tauri::command]
+async fn set_speed(app: State<'_, App>, per_second: f64) -> Result<(), String> {
+    app.net.set_speed(per_second).await;
+    Ok(())
+}
+
+/// [current gap, chosen gap] in milliseconds; larger current = the site pushed back.
+#[tauri::command]
+async fn speed_status(app: State<'_, App>) -> Result<(u64, u64), String> {
+    Ok(app.net.current_gap_ms().await)
+}
+
+#[tauri::command]
+fn keep_awake(app: State<'_, App>, on: bool) {
+    app.awake.lock().unwrap().set(on);
+}
+
+// ---------------- reports and resume point ----------------
+
+#[tauri::command]
+fn report_index(app: State<'_, App>) -> String {
+    app.store.report_index()
+}
+
+#[tauri::command]
+fn report_save(app: State<'_, App>, id: String, json: String, index: String) -> Result<u64, String> {
+    app.store.report_save(&id, &json, &index)
+}
+
+#[tauri::command]
+fn report_load(app: State<'_, App>, id: String) -> Result<Option<String>, String> {
+    app.store.report_load(&id)
+}
+
+#[tauri::command]
+fn report_delete(app: State<'_, App>, id: String, index: String) -> Result<(), String> {
+    app.store.report_delete(&id, &index)
+}
+
+#[tauri::command]
+fn checkpoint_save(app: State<'_, App>, json: String) -> Result<(), String> {
+    app.store.checkpoint_save(&json)
+}
+
+#[tauri::command]
+fn checkpoint_load(app: State<'_, App>) -> Option<String> {
+    app.store.checkpoint_load()
+}
+
+#[tauri::command]
+fn checkpoint_clear(app: State<'_, App>) {
+    app.store.checkpoint_clear()
+}
+
+#[tauri::command]
+fn data_folder(app: State<'_, App>) -> String {
+    app.store.root.display().to_string()
+}
+
+#[tauri::command]
+fn open_folder(app: State<'_, App>, sub: Option<String>) -> Result<(), String> {
+    let mut p = app.store.root.clone();
+    if let Some(s) = sub.filter(|s| s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')) {
+        p = p.join(s);
+    }
+    std::fs::create_dir_all(&p).map_err(|e| e.to_string())?;
+    std::process::Command::new("explorer").arg(&p).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// "Save as" box, then writes the file. Returns the chosen path, or None if cancelled.
+#[tauri::command]
+async fn save_text_as(window: tauri::Window, name: String, content: String) -> Result<Option<String>, String> {
+    let ext = name.rsplit('.').next().unwrap_or("txt").to_string();
+    let picked = window
+        .dialog()
+        .file()
+        .set_file_name(&name)
+        .add_filter(ext.to_uppercase(), &[ext.as_str()])
+        .blocking_save_file();
+    let Some(path) = picked.and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    std::fs::write(&path, content).map_err(|e| e.to_string())?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// "Open" box for a saved report file.
+#[tauri::command]
+async fn open_text_file(window: tauri::Window) -> Result<Option<String>, String> {
+    let picked = window.dialog().file().add_filter("Report", &["json"]).blocking_pick_file();
+    let Some(path) = picked.and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    std::fs::read_to_string(&path).map(Some).map_err(|e| e.to_string())
+}
+
+// ---------------- notifications and schedules ----------------
+
+#[tauri::command]
+fn email_settings_load(app: State<'_, App>) -> EmailSettings {
+    app.store.read("email.json").and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+#[tauri::command]
+fn email_settings_save(app: State<'_, App>, settings: EmailSettings) -> Result<(), String> {
+    app.store.write("email.json", &serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?)
+}
+
+#[tauri::command]
+async fn email_send(settings: EmailSettings, subject: String, html: String, text: String, files: Vec<OutFile>) -> Result<(), String> {
+    sched::send_email(&settings, &subject, &html, &text, &files).await
+}
+
+#[tauri::command]
+async fn webhook_send(url: String, text: String) -> Result<(), String> {
+    sched::post_webhook(&url, &text).await
+}
+
+#[tauri::command]
+fn schedule_create(s: NewSchedule) -> Result<String, String> {
+    sched::schedule_create(s)
+}
+
+#[tauri::command]
+fn schedule_list() -> Result<Vec<ScheduleRow>, String> {
+    sched::schedule_list()
+}
+
+#[tauri::command]
+fn schedule_delete(name: String) -> Result<(), String> {
+    sched::schedule_delete(&name)
+}
+
+#[tauri::command]
+fn schedule_run_now(name: String) -> Result<(), String> {
+    sched::schedule_run_now(&name)
+}
+
+/// The job a scheduled run was started with (only handed out once).
+#[tauri::command]
+fn launch_job(app: State<'_, App>) -> Option<LaunchJob> {
+    app.launch.lock().unwrap().take()
+}
+
+/// Writes a scheduled scan's files into its output folder. Returns the folder.
+#[tauri::command]
+fn write_outputs(app: State<'_, App>, folder: Option<String>, site: String, files: Vec<OutFile>) -> Result<String, String> {
+    let site: String = site.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '-' }).collect();
+    let dir = folder.map(PathBuf::from).unwrap_or_else(|| app.store.root.join("scheduled").join(site));
+    for f in &files {
+        let name: String = f.name.chars().filter(|c| !matches!(c, '/' | '\\' | ':')).collect();
+        store::write_atomic(&dir.join(name), &f.content)?;
+    }
+    Ok(dir.display().to_string())
+}
+
+/// Adds a line to app.log in the data folder (scheduled runs have nobody watching).
+#[tauri::command]
+fn log_line(app: State<'_, App>, text: String) {
+    use std::io::Write;
+    let path = app.store.root.join("app.log");
+    if let Ok(meta) = std::fs::metadata(&path) {
+        if meta.len() > 2_000_000 {
+            let _ = std::fs::rename(&path, app.store.root.join("app.old.log"));
+        }
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let _ = writeln!(f, "{secs} {}", text.replace(['\n', '\r'], " "));
+    }
+}
+
+#[tauri::command]
+fn quit(app_handle: tauri::AppHandle) {
+    app_handle.exit(0);
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            // SITESCAN_DATA_DIR lets tests use their own folder instead of the real reports.
+            let root = std::env::var_os("SITESCAN_DATA_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("SiteAccessibilityScanner")));
+            app.manage(App {
+                net: net::Net::new(),
+                store: store::Store::new(root),
+                awake: Mutex::new(Awake::new()),
+                launch: Mutex::new(sched::launch_job_from_args()),
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            fetch_page,
+            check_links,
+            fetch_text,
+            set_speed,
+            speed_status,
+            keep_awake,
+            report_index,
+            report_save,
+            report_load,
+            report_delete,
+            checkpoint_save,
+            checkpoint_load,
+            checkpoint_clear,
+            data_folder,
+            open_folder,
+            save_text_as,
+            open_text_file,
+            email_settings_load,
+            email_settings_save,
+            email_send,
+            webhook_send,
+            schedule_create,
+            schedule_list,
+            schedule_delete,
+            schedule_run_now,
+            launch_job,
+            write_outputs,
+            log_line,
+            quit
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Site Accessibility Scanner");
+}

@@ -1,0 +1,655 @@
+// Site Accessibility Scanner engine. Built as one browser script (engine.js) that runs INSIDE
+// the page being checked: in the web app's sandboxed frame, from the bookmark
+// button on a live site, or from the command-line scanner.
+
+import axe from 'axe-core';
+import type { Issue, IssueNode, LinkInfo, PageResult, Report, ScanSettings } from '../shared/types';
+import { DEFAULT_SETTINGS } from '../shared/types';
+import { RULES } from './rules';
+import { AXE_HINTS, COMMONLY_CITED } from './axeHints';
+import { wcag3For } from './wcag3';
+import { collectWords, extraChecks, focusRuleMatcher } from './extras';
+import { keyboardChecks } from './keyboard';
+import { finalizeReport, groupProblems, makeReport, overallScore, ruleIssue, scoreCategories, TOOL_NAME } from '../shared/report';
+import { agentPrompt, toCsv, toMarkdown } from '../shared/markdown';
+
+export interface EngineOptions {
+  /** The real address of the page (the frame's own address is about:srcdoc). */
+  pageUrl?: string;
+  settings?: ScanSettings;
+  /** Try keyboard focus on controls (off while the person is typing in the app). */
+  focusCheck?: boolean;
+  /** Run the keyboard test on this page. */
+  keyboard?: boolean;
+}
+
+const MAX_NODES = 40;
+
+// ---------------- helpers ----------------
+
+function cssEscape(s: string): string {
+  return typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(s) : s.replace(/[^a-zA-Z0-9_-]/g, '\\$&');
+}
+
+export function selectorFor(el: Element): string {
+  if (el.id && document.querySelectorAll('#' + cssEscape(el.id)).length === 1) return '#' + cssEscape(el.id);
+  const parts: string[] = [];
+  let cur: Element | null = el;
+  while (cur && cur.nodeType === 1 && parts.length < 5) {
+    let part = cur.tagName.toLowerCase();
+    if (cur.id && document.querySelectorAll('#' + cssEscape(cur.id)).length === 1) {
+      parts.unshift('#' + cssEscape(cur.id));
+      break;
+    }
+    const cls = [...cur.classList].filter((c) => /^[a-zA-Z_-][\w-]*$/.test(c) && c.length < 30).slice(0, 2);
+    if (cls.length) part += '.' + cls.join('.');
+    const parent: Element | null = cur.parentElement;
+    if (parent) {
+      const same = [...parent.children].filter((c) => c.tagName === cur!.tagName);
+      if (same.length > 1) part += `:nth-of-type(${same.indexOf(cur) + 1})`;
+    }
+    parts.unshift(part);
+    if (cur.tagName === 'BODY' || cur.tagName === 'HTML') break;
+    cur = parent;
+  }
+  return parts.join(' > ');
+}
+
+export function snippet(el: Element, max = 220): string {
+  const clone = el.cloneNode(false) as Element;
+  // Show the original attribute names for things we disarmed in the sandbox.
+  let open = clone.outerHTML.replace(/data-fs-(on\w+|http-equiv)=/g, '$1=').replace(/ type="text\/site-scan-disabled"/g, '');
+  const close = `</${el.tagName.toLowerCase()}>`;
+  if (open.endsWith(close)) open = open.slice(0, -close.length);
+  const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+  let out = open;
+  if (text && !/^(img|input|meta|link|br|hr|source|area)$/i.test(el.tagName)) out += text.slice(0, 80) + (text.length > 80 ? '...' : '') + close;
+  return out.length > max ? out.slice(0, max) + '...' : out;
+}
+
+function node(el: Element, note?: string): IssueNode {
+  return { selector: selectorFor(el), html: snippet(el), note };
+}
+
+function nodes(els: Iterable<Element>, note?: (el: Element) => string | undefined): IssueNode[] {
+  const out: IssueNode[] = [];
+  for (const el of els) {
+    if (out.length >= MAX_NODES) break;
+    out.push(node(el, note?.(el)));
+  }
+  return out;
+}
+
+function resolve(href: string | null, base: string): URL | null {
+  if (href == null) return null;
+  try {
+    return new URL(href.trim(), base);
+  } catch {
+    return null;
+  }
+}
+
+function isVisible(el: Element): boolean {
+  const r = (el as HTMLElement).getClientRects?.();
+  if (!r || !r.length) return false;
+  const cs = getComputedStyle(el);
+  return cs.visibility !== 'hidden' && cs.display !== 'none';
+}
+
+// ---------------- axe-core ----------------
+
+function axeTags(s: ScanSettings): string[] {
+  const tags = ['wcag2a', 'wcag21a', 'wcag22a'];
+  // The WCAG 3 draft covers everything WCAG 2.2 does at every level, so run it all.
+  const all = s.standard === 'wcag3';
+  if (all || s.wcagLevel !== 'A') tags.push('wcag2aa', 'wcag21aa', 'wcag22aa');
+  if (all || s.wcagLevel === 'AAA') tags.push('wcag2aaa', 'wcag21aaa', 'wcag22aaa');
+  if (s.bestPractices) tags.push('best-practice');
+  return tags;
+}
+
+function standardsFromTags(tags: string[]): { standards: string[]; level?: 'A' | 'AA' | 'AAA' } {
+  let version = '2.0';
+  let level: 'A' | 'AA' | 'AAA' | undefined;
+  for (const t of tags) {
+    const m = /^wcag2(\d?)(a{1,3})$/.exec(t);
+    if (m) {
+      version = m[1] ? '2.' + m[1] : '2.0';
+      level = m[2].toUpperCase() as 'A' | 'AA' | 'AAA';
+    }
+  }
+  const sc = tags
+    .map((t) => /^wcag(\d)(\d)(\d+)$/.exec(t))
+    .filter(Boolean)
+    .map((m) => `${m![1]}.${m![2]}.${m![3]}`);
+  const standards: string[] = sc.map((c) => `WCAG ${version} ${level ?? ''} ${c}`.replace(/\s+/g, ' '));
+  if (tags.includes('section508')) standards.push('Section 508');
+  if (tags.includes('EN-301-549')) standards.push('EN 301 549');
+  if (tags.includes('best-practice')) standards.push('Best practice');
+  return { standards, level };
+}
+
+/** axe lists every way an element could pass; the first reasons are the useful ones. */
+function shortSummary(text?: string): string | undefined {
+  if (!text) return undefined;
+  const lines = text.split('\n').map((l) => l.trim()).filter((l) => l && !/^Fix (any|all) of the following:?$/i.test(l));
+  return lines.slice(0, /contrast/i.test(lines[0] || '') ? 1 : 2).join('; ').slice(0, 300);
+}
+
+async function runAxe(settings: ScanSettings): Promise<Issue[]> {
+  const res = await axe.run(document, {
+    runOnly: { type: 'tag', values: axeTags(settings) },
+    resultTypes: ['violations', 'incomplete'],
+    elementRef: false,
+  } as axe.RunOptions);
+  const out: Issue[] = [];
+  const convert = (r: axe.Result, kind: 'violation' | 'review') => {
+    const { standards, level } = standardsFromTags(r.tags);
+    const w3 = wcag3For(r.id);
+    if (w3) standards.push(w3);
+    const hint = AXE_HINTS[r.id];
+    out.push({
+      rule: r.id,
+      category: 'accessibility',
+      severity: (r.impact as Issue['severity']) || 'moderate',
+      kind,
+      title: hint?.title ?? r.help,
+      why: r.description,
+      fix: hint?.fix ?? 'See the notes on each element.',
+      standards,
+      wcagLevel: level,
+      commonlyCited: COMMONLY_CITED.has(r.id) && !!level,
+      helpUrl: r.helpUrl,
+      source: 'axe-core',
+      nodes: r.nodes.slice(0, MAX_NODES).map((n) => ({
+        selector: n.target.map((t) => (Array.isArray(t) ? t.join(' >>> ') : String(t))).join(' >>> '),
+        html: n.html.length > 260 ? n.html.slice(0, 260) + '...' : n.html,
+        note: shortSummary(n.failureSummary),
+      })),
+    });
+  };
+  for (const r of res.violations) convert(r, 'violation');
+  for (const r of res.incomplete) {
+    // Contrast "needs review" on hundreds of text nodes is mostly noise from
+    // background images; keep it but trim to a few examples.
+    if (r.id === 'color-contrast') r.nodes = r.nodes.slice(0, 8);
+    convert(r, 'review');
+  }
+  return out;
+}
+
+// ---------------- Site Accessibility Scanner's own checks ----------------
+
+const DEPRECATED = ['font', 'center', 'marquee', 'blink', 'big', 'strike', 'tt', 'frame', 'frameset', 'acronym', 'applet', 'basefont', 'dir', 'isindex', 'nobr', 'spacer'];
+const GENERIC_LINK = new Set(['click here', 'here', 'click', 'read more', 'more', 'learn more', 'link', 'this link', 'more info', 'more information', 'details', 'continue', 'go', 'info', 'this', 'see more', 'click here.', 'read more...', 'more...']);
+const TRACKERS: [RegExp, string][] = [
+  [/google-analytics\.com|googletagmanager\.com\/gtag|gtag\/js/, 'Google Analytics'],
+  [/googletagmanager\.com\/gtm/, 'Google Tag Manager'],
+  [/doubleclick\.net|googlesyndication\.com|googleadservices\.com/, 'Google Ads'],
+  [/connect\.facebook\.net|facebook\.com\/tr/, 'Meta (Facebook) Pixel'],
+  [/hotjar\.com/, 'Hotjar'],
+  [/clarity\.ms/, 'Microsoft Clarity'],
+  [/bat\.bing\.com/, 'Microsoft Ads'],
+  [/cdn\.segment\.com/, 'Segment'],
+  [/mixpanel\.com/, 'Mixpanel'],
+  [/js\.hs-scripts\.com|js\.hs-analytics\.net/, 'HubSpot'],
+  [/static\.ads-twitter\.com|analytics\.twitter\.com/, 'X (Twitter) Ads'],
+  [/snap\.licdn\.com/, 'LinkedIn Insight'],
+  [/analytics\.tiktok\.com/, 'TikTok Pixel'],
+  [/ct\.pinterest\.com|s\.pinimg\.com\/ct/, 'Pinterest Tag'],
+  [/fullstory\.com/, 'FullStory'],
+  [/mouseflow\.com/, 'Mouseflow'],
+  [/crazyegg\.com/, 'Crazy Egg'],
+  [/mc\.yandex\.ru/, 'Yandex Metrica'],
+  [/klaviyo\.com/, 'Klaviyo'],
+  [/sc-static\.net/, 'Snapchat Pixel'],
+  [/quantserve\.com/, 'Quantcast'],
+];
+
+function customChecks(pageUrl: string, settings: ScanSettings, focusCheck = true): Issue[] {
+  const issues: Issue[] = [];
+  const doc = document;
+  const base = doc.baseURI;
+  const page = resolve(pageUrl, 'https://invalid.invalid/');
+  const pageHost = page?.host ?? '';
+  const onLocal = /^(localhost|127\.0\.0\.1|site\.invalid)(:\d+)?$/.test(pageHost);
+  const add = (rule: string, ns: IssueNode[], kind?: 'violation' | 'review') => {
+    if (ns.length) issues.push(ruleIssue(rule, ns, kind ? { kind } : undefined));
+  };
+  const q = <T extends Element = Element>(s: string) => [...doc.querySelectorAll<T>(s)];
+  const head = doc.head;
+  const all = q('*');
+
+  // --- accessibility extras
+  const meta = q('meta[http-equiv], meta[data-fs-http-equiv]').filter((m) =>
+    /refresh/i.test(m.getAttribute('http-equiv') || m.getAttribute('data-fs-http-equiv') || ''),
+  );
+  add('a11y-meta-refresh', nodes(meta));
+
+  const fields = q<HTMLInputElement>('input, textarea').filter(
+    (f) => !/^(hidden|submit|button|reset|image|checkbox|radio|range|color|file)$/i.test(f.type || ''),
+  );
+  const labelled = (f: HTMLElement) =>
+    !!(f.getAttribute('aria-label')?.trim() || f.getAttribute('aria-labelledby') || f.getAttribute('title')?.trim() || f.closest('label') ||
+      (f.id && doc.querySelector(`label[for="${cssEscape(f.id)}"]`)));
+  add('a11y-placeholder-only-label', nodes(fields.filter((f) => f.getAttribute('placeholder')?.trim() && !labelled(f))));
+
+  const personal = /(^|[_\-\s])(e-?mail|phone|tel|mobile|first.?name|last.?name|full.?name|fname|lname|surname|given|family|address|street|city|zip|postal|postcode|country|state|province)([_\-\s]|$)|^name$/i;
+  add(
+    'a11y-autocomplete-missing',
+    nodes(
+      fields.filter((f) => {
+        if (f.hasAttribute('autocomplete') || f.type === 'search' || f.closest('[role=search]') || f.tagName === 'TEXTAREA') return false;
+        if (f.type === 'email' || f.type === 'tel') return true;
+        return personal.test(f.name || '') || personal.test(f.id || '');
+      }),
+    ),
+  );
+
+  const links = q<HTMLAnchorElement>('a[href]');
+  add(
+    'a11y-pdf-link',
+    nodes(links.filter((a) => /\.pdf($|[?#])/i.test(a.getAttribute('href') || '')), (a) => (a as HTMLAnchorElement).href),
+  );
+  if (settings.wcagLevel === 'AAA' || settings.standard === 'wcag3')
+    add(
+      'a11y-new-window-unwarned',
+      nodes(
+        links.filter((a) => a.target === '_blank' &&
+          !/new (tab|window)|opens|external/i.test((a.textContent || '') + ' ' + (a.getAttribute('aria-label') || '') + ' ' + (a.title || '') + ' ' + [...a.querySelectorAll('img')].map((i) => i.alt).join(' '))),
+      ),
+    );
+
+  const small: Element[] = [];
+  for (const el of all) {
+    if (small.length >= MAX_NODES) break;
+    if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|HEAD|TITLE|META|OPTION)$/.test(el.tagName)) continue;
+    const hasText = [...el.childNodes].some((n) => n.nodeType === 3 && (n.textContent || '').trim().length > 1);
+    if (!hasText) continue;
+    const size = parseFloat(getComputedStyle(el).fontSize);
+    if (size && size < 12 && isVisible(el)) small.push(el);
+  }
+  add('a11y-small-text', nodes(small, (el) => `font-size ${getComputedStyle(el).fontSize}`));
+
+  // --- links
+  add('link-empty', nodes(links.filter((a) => { const h = a.getAttribute('href')!.trim(); return h === '' || h === '#'; })));
+  add('link-javascript', nodes(links.filter((a) => /^\s*javascript:/i.test(a.getAttribute('href')!))));
+  add(
+    'link-local',
+    nodes(
+      q('a[href], img[src], script[src], link[href], iframe[src]').filter((el) => {
+        const v = el.getAttribute('href') ?? el.getAttribute('src') ?? '';
+        if (/^\s*file:|^\s*[a-z]:\\/i.test(v)) return true;
+        return !onLocal && /^\s*https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)([:/]|$)/i.test(v);
+      }),
+    ),
+  );
+
+  // --- search engines
+  const title = doc.title.trim();
+  if (title && (title.length < 10 || title.length > 65))
+    add('seo-title-length', [{ selector: 'title', html: `<title>${title.slice(0, 120)}</title>`, note: `${title.length} characters` }]);
+  const desc = head?.querySelector('meta[name="description" i]');
+  const descText = desc?.getAttribute('content')?.trim() ?? '';
+  if (!desc || !descText) add('seo-description-missing', [{ selector: 'head', html: '<head>...</head>', note: 'No <meta name="description"> found' }]);
+  else if (descText.length < 50 || descText.length > 170) add('seo-description-length', [{ ...node(desc), note: `${descText.length} characters` }]);
+  const h1s = q('h1').filter(isVisible);
+  if (h1s.length > 1) add('seo-multiple-h1', nodes(h1s));
+  if (!doc.querySelector('link[rel~="canonical" i]')) add('seo-canonical-missing', [{ selector: 'head', html: '<head>...</head>', note: 'No <link rel="canonical"> found' }]);
+  add('seo-noindex', nodes(q('meta[name="robots" i], meta[name="googlebot" i]').filter((m) => /noindex/i.test(m.getAttribute('content') || ''))));
+  if (!doc.querySelector('meta[property="og:title"], meta[property="og:image"]'))
+    add('seo-social-tags-missing', [{ selector: 'head', html: '<head>...</head>', note: 'No og:title or og:image meta tag' }]);
+  add('seo-img-alt-filename', nodes(q<HTMLImageElement>('img[alt]').filter((i) => /\.(jpe?g|png|gif|webp|svg|avif)$/i.test(i.alt.trim()) || /^(img|dsc|image|photo|screenshot|untitled)[-_ ]?\d+/i.test(i.alt.trim()))));
+
+  // --- tables, words in CSS, colour-only links, keyboard focus (WCAG 2.4.7), readability
+  extraChecks(add, nodes, isVisible, { focus: true });
+  void focusCheck;
+
+  // --- WCAG 3 draft: readable blocks of text
+  if (settings.standard === 'wcag3') {
+    const blocks = q<HTMLElement>('p, li, dd, blockquote').filter((el) => isVisible(el) && (el.textContent || '').trim().length > 120);
+    const tight: Element[] = [];
+    const wide: Element[] = [];
+    const justified: Element[] = [];
+    const caps: Element[] = [];
+    for (const el of blocks.slice(0, 200)) {
+      const cs = getComputedStyle(el);
+      const size = parseFloat(cs.fontSize) || 16;
+      const lh = cs.lineHeight === 'normal' ? size * 1.2 : parseFloat(cs.lineHeight);
+      if (lh / size < 1.3) tight.push(el);
+      if (el.getBoundingClientRect().width / (size * 0.5) > 110) wide.push(el);
+      if (cs.textAlign === 'justify') justified.push(el);
+      if (cs.textTransform === 'uppercase') caps.push(el);
+    }
+    const fs = (el: Element) => parseFloat(getComputedStyle(el).fontSize) || 16;
+    add('wcag3-tight-lines', nodes(tight.slice(0, 10), (el) => `line-height ${getComputedStyle(el).lineHeight} at font-size ${getComputedStyle(el).fontSize}`));
+    add('wcag3-long-lines', nodes(wide.slice(0, 10), (el) => `about ${Math.round(el.getBoundingClientRect().width / (fs(el) * 0.5))} characters per line`));
+    add('wcag3-justified-text', nodes(justified.slice(0, 10)));
+    add('wcag3-all-caps', nodes(caps.slice(0, 10)));
+    const words = (doc.body?.innerText || '').split(/\s+/).filter(Boolean).length;
+    if (words > 400 && !doc.querySelector('h1, h2, h3, h4, h5, h6, [role=heading]'))
+      add('wcag3-no-headings', [{ selector: 'body', html: '<body>', note: `${words} words and no headings` }]);
+  }
+
+  // --- speed
+  const htmlSize = doc.documentElement.outerHTML.length;
+  if (htmlSize > 1_000_000) add('perf-page-heavy', [{ selector: 'html', html: '<html>', note: `${(htmlSize / 1_000_000).toFixed(1)} MB of HTML` }]);
+  add('perf-render-blocking-script', nodes(q<HTMLScriptElement>('head script[src]:not([async]):not([defer]):not([type="module"])').slice(0, 10)));
+  const eager = q<HTMLImageElement>('img').filter((i) => i.getAttribute('loading') !== 'lazy');
+  if (eager.length > 10) add('perf-images-not-lazy', nodes(eager.slice(10, 20), () => `${eager.length} images load straight away`));
+
+  // --- AI search & agents
+  const ld = q<HTMLScriptElement>('script[type="application/ld+json" i]');
+  const parsed: unknown[] = [];
+  const broken: Element[] = [];
+  for (const s of ld) {
+    try {
+      parsed.push(JSON.parse(s.textContent || ''));
+    } catch {
+      broken.push(s);
+    }
+  }
+  add('ai-structured-data-invalid', nodes(broken, () => 'Not valid JSON'));
+  const microdata = doc.querySelector('[itemscope][itemtype*="schema.org" i]');
+  if (!ld.length && !microdata) add('ai-no-structured-data', [{ selector: 'head', html: '<head>...</head>', note: 'No JSON-LD or schema.org microdata found' }]);
+  const flat: Record<string, unknown>[] = [];
+  const walk = (x: unknown) => {
+    if (Array.isArray(x)) x.forEach(walk);
+    else if (x && typeof x === 'object') {
+      flat.push(x as Record<string, unknown>);
+      Object.values(x).forEach(walk);
+    }
+  };
+  parsed.forEach(walk);
+  const isType = (o: Record<string, unknown>, t: string) => ([] as unknown[]).concat(o['@type']).some((v) => String(v).toLowerCase() === t);
+  const products = flat.filter((o) => isType(o, 'product') && !o.offers);
+  if (products.length) add('ai-product-no-offer', [{ selector: 'script[type="application/ld+json"]', html: `<script type="application/ld+json">{"@type":"Product","name":${JSON.stringify(String(products[0].name ?? '').slice(0, 60))}...}`, note: 'Product without offers' }]);
+  const text = (doc.body?.innerText || '').replace(/\s+/g, ' ').trim();
+  const scriptCount = q('script[src], script[type="text/sitescan-disabled"]').length;
+  if (!settings.runScripts && text.length < 250 && scriptCount >= 3 && (doc.querySelector('#root:empty, #app:empty, #__next, [data-reactroot], #__nuxt') || text.length < 80))
+    add('ai-js-only-content', [{ selector: 'body', html: '<body>', note: `Only ${text.length} characters of text in the HTML; ${scriptCount} scripts build the rest` }]);
+  add('ai-noai-tag', nodes(q('meta[name="robots" i], meta[name="googlebot" i]').filter((m) => /noai|noimageai|nosnippet/i.test(m.getAttribute('content') || ''))));
+
+  // --- code standards
+  if (!doc.doctype) add('std-doctype-missing', [{ selector: 'html', html: '<html>', note: 'First line should be <!DOCTYPE html>' }]);
+  if (!doc.querySelector('meta[charset], meta[http-equiv="content-type" i], meta[data-fs-http-equiv="content-type" i]'))
+    add('std-charset-missing', [{ selector: 'head', html: '<head>...</head>', note: 'Fine if your server sends a charset header' }]);
+  add('std-deprecated-element', nodes(q(DEPRECATED.join(','))));
+  add(
+    'std-deprecated-attribute',
+    nodes(q('[align]:not(img):not(iframe), [bgcolor], [valign], body[background], body[text], body[link], [hspace], [vspace], img[border], table[cellpadding], table[cellspacing]')),
+  );
+  const ids = new Map<string, Element[]>();
+  for (const el of q('[id]')) ids.set(el.id, [...(ids.get(el.id) ?? []), el]);
+  add('std-duplicate-id', nodes([...ids.values()].filter((l) => l.length > 1 && l[0].id.trim()).map((l) => l[1]), (el) => `id="${el.id}" is used ${ids.get(el.id)!.length} times`));
+  add('std-inline-handler', nodes(all.filter((el) => [...el.attributes].some((a) => /^(data-fs-)?on[a-z]+$/.test(a.name))).slice(0, 10)));
+  add('std-empty-src', nodes(q('img[src=""], script[src=""], iframe[src=""], link[rel~="stylesheet"][href=""], source[src=""]')));
+
+  // --- browsers & phones
+  if (!doc.querySelector('meta[name="viewport" i]')) add('compat-viewport-missing', [{ selector: 'head', html: '<head>...</head>', note: 'No viewport meta tag' }]);
+  add('compat-plugin', nodes(q('applet, object, embed').filter((el) => /flash|shockwave|java|activex|silverlight|\.swf|\.class|clsid/i.test(el.outerHTML.slice(0, 500)))));
+  if (page?.protocol === 'https:') {
+    add(
+      'compat-mixed-content',
+      nodes(
+        q('img[src], script[src], iframe[src], source[src], video[src], audio[src], embed[src], link[rel~="stylesheet"][href]').filter((el) => {
+          const v = el.getAttribute('src') ?? el.getAttribute('href');
+          return resolve(v, base)?.protocol === 'http:';
+        }),
+        (el) => 'Loads ' + (el.getAttribute('src') ?? el.getAttribute('href')),
+      ),
+    );
+  }
+  const xua = q('meta[http-equiv="X-UA-Compatible" i], meta[data-fs-http-equiv="X-UA-Compatible" i]');
+  add('compat-ie-only', nodes(xua));
+
+  // --- usability
+  add(
+    'use-generic-link-text',
+    nodes(
+      links.filter((a) => {
+        const t = (a.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        const label = (a.getAttribute('aria-label') || '').trim().toLowerCase();
+        return GENERIC_LINK.has(t) && (!label || GENERIC_LINK.has(label)) && !a.getAttribute('aria-labelledby') && !a.getAttribute('aria-describedby');
+      }),
+    ),
+  );
+  add('use-img-no-size', nodes(q<HTMLImageElement>('img').filter((i) => !(i.hasAttribute('width') && i.hasAttribute('height')) && !/(^|;)\s*(aspect-ratio)/.test(i.getAttribute('style') || '')).slice(0, 15)));
+  if (!doc.querySelector('link[rel~="icon" i]')) add('use-no-favicon', [{ selector: 'head', html: '<head>...</head>', note: 'No <link rel="icon">; browsers will try /favicon.ico' }]);
+
+  // --- privacy & security
+  if (page?.protocol === 'http:' && !onLocal) add('priv-http-page', [{ selector: 'html', html: '<html>', note: pageUrl }]);
+  add(
+    'priv-insecure-form',
+    nodes(q<HTMLFormElement>('form').filter((f) => {
+      const action = resolve(f.getAttribute('action') ?? '', base);
+      const hasInputs = f.querySelector('input:not([type=hidden]):not([type=submit]):not([type=search]), textarea');
+      return !!hasInputs && action?.protocol === 'http:' && !onLocal;
+    })),
+  );
+  const scriptSrcs = q<HTMLScriptElement>('script[src], iframe[src], img[src]').map((s) => s.getAttribute('src') || '');
+  const inline = q('script:not([src])').map((s) => (s.textContent || '').slice(0, 4000)).join('\n');
+  const found = new Map<string, string>();
+  for (const [re, name] of TRACKERS) {
+    const hit = scriptSrcs.find((s) => re.test(s));
+    if (hit) found.set(name, hit);
+    else if (re.test(inline)) found.set(name, '(inline script)');
+  }
+  if (found.size)
+    add('priv-trackers', [...found].map(([name, src]) => ({ selector: src === '(inline script)' ? 'script' : `script[src*="${(resolve(src, base)?.host ?? src).slice(0, 40)}"]`, html: src.slice(0, 200), note: name })));
+  const collects = found.size > 0 || q('form input:not([type=hidden]):not([type=search]):not([type=submit])').length > 0;
+  const policy = links.some((a) => /privacy|datenschutz|confidentialit/i.test((a.textContent || '') + ' ' + a.getAttribute('href')));
+  if (collects && !policy) add('priv-no-policy-link', [{ selector: 'body', html: '<body>', note: 'No link with "privacy" in its text or address' }]);
+  add(
+    'priv-target-blank-opener',
+    nodes(links.filter((a) => a.target === '_blank' && resolve(a.getAttribute('href'), base)?.host !== pageHost && !/noopener|noreferrer/i.test(a.rel)).slice(0, 15)),
+  );
+
+  const wcag3 = settings.standard === 'wcag3';
+  return issues.filter(
+    (i) =>
+      settings.categories.includes(i.category) &&
+      (i.wcagLevel !== 'AAA' || settings.wcagLevel === 'AAA' || wcag3) &&
+      (!RULES[i.rule]?.wcag3Only || wcag3),
+  );
+}
+
+function collectLinks(): LinkInfo[] {
+  const out: LinkInfo[] = [];
+  const seen = new Set<string>();
+  const push = (el: Element, url: string | null, type: LinkInfo['type']) => {
+    if (!url) return;
+    const u = resolve(url, document.baseURI);
+    if (!u || !/^https?:$/.test(u.protocol)) return;
+    u.hash = '';
+    const key = type + ' ' + u.href;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({
+      href: u.href,
+      text: type === 'a' ? (el.textContent || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 80) : '',
+      selector: selectorFor(el),
+      html: snippet(el, 160),
+      type,
+    });
+  };
+  document.querySelectorAll('a[href], area[href]').forEach((el) => push(el, el.getAttribute('href'), 'a'));
+  document.querySelectorAll('img[src]').forEach((el) => push(el, el.getAttribute('src'), 'img'));
+  document.querySelectorAll('script[src]').forEach((el) => push(el, el.getAttribute('src'), 'script'));
+  document.querySelectorAll('link[rel~="stylesheet"][href]').forEach((el) => push(el, el.getAttribute('href'), 'css'));
+  document.querySelectorAll('iframe[src]').forEach((el) => push(el, el.getAttribute('src'), 'iframe'));
+  document.querySelectorAll('video[src], audio[src], source[src]').forEach((el) => push(el, el.getAttribute('src'), 'media'));
+  return out.slice(0, 1500);
+}
+
+// ---------------- public API ----------------
+
+export async function scanDocument(opts: EngineOptions = {}): Promise<PageResult> {
+  const t0 = performance.now();
+  // Site Accessibility Scanner's own loader scripts must not count as part of the page.
+  document.querySelectorAll('script[data-sitescan]').forEach((s) => s.remove());
+  const settings = { ...DEFAULT_SETTINGS, ...(opts.settings ?? {}) };
+  const pageUrl = opts.pageUrl ?? location.href;
+  const issues: Issue[] = [];
+  if (settings.categories.includes('accessibility')) {
+    try {
+      issues.push(...(await runAxe(settings)));
+    } catch (e) {
+      issues.push({
+        rule: 'scan-error', category: 'accessibility', severity: 'minor', kind: 'review',
+        title: 'Accessibility engine stopped early on this page', why: String(e), fix: 'Re-scan this page; if it keeps failing, test it by hand.',
+        standards: [], source: 'sitescan', nodes: [],
+      });
+    }
+  }
+  issues.push(...customChecks(pageUrl, settings, opts.focusCheck !== false));
+  let tabStops: number | undefined;
+  if (opts.keyboard && settings.categories.includes('accessibility')) {
+    try {
+      const add = (rule: string, ns: IssueNode[], kind?: 'violation' | 'review') => {
+        if (ns.length) issues.push(ruleIssue(rule, ns, kind ? { kind } : undefined));
+      };
+      tabStops = keyboardChecks(add, nodes, focusRuleMatcher()).stops;
+    } catch {
+      /* the keyboard test must never stop the rest of the page's checks */
+    }
+  }
+  // axe-core's own check for links in text may have reported the same links; keep one report per link.
+  const axeLinks = issues.find((i) => i.rule === 'link-in-text-block');
+  if (axeLinks) {
+    const key = (h: string) => h.replace(/\s+/g, '').slice(0, 60);
+    const have = new Set(axeLinks.nodes.map((n) => key(n.html)));
+    for (const i of issues) if (i.rule === 'a11y-link-colour-only' && i.kind === 'violation') i.nodes = i.nodes.filter((n) => !have.has(key(n.html)));
+    for (let k = issues.length - 1; k >= 0; k--) if (!issues[k].nodes.length && issues[k].rule === 'a11y-link-colour-only') issues.splice(k, 1);
+  }
+  // axe-core's skip-link check may have reported the same broken skip link.
+  const axeSkip = issues.find((i) => i.rule === 'skip-link');
+  if (axeSkip) {
+    const have = new Set(axeSkip.nodes.map((n) => n.html));
+    for (let k = issues.length - 1; k >= 0; k--)
+      if (issues[k].rule === 'kb-skip-broken') {
+        issues[k].nodes = issues[k].nodes.filter((n) => !have.has(n.html));
+        if (!issues[k].nodes.length) issues.splice(k, 1);
+      }
+  }
+  const desc = document.head?.querySelector('meta[name="description" i]')?.getAttribute('content')?.trim();
+  const canonical = document.querySelector('link[rel~="canonical" i]')?.getAttribute('href') ?? undefined;
+  return {
+    url: pageUrl,
+    title: document.title.trim(),
+    scannedAt: new Date().toISOString(),
+    issues,
+    links: collectLinks(),
+    words: settings.categories.includes('usability') ? collectWords(selectorFor, isVisible) : undefined,
+    meta: { description: desc, canonical },
+    stats: {
+      elements: document.getElementsByTagName('*').length,
+      images: document.images.length,
+      links: document.links.length,
+      forms: document.forms.length,
+      durationMs: Math.round(performance.now() - t0),
+      tabStops,
+    },
+  };
+}
+
+/** Called inside the web app's sandboxed frame. Sends the result to the app. */
+let childStarted = false;
+export function childRun(id: string, opts: EngineOptions): void {
+  if (childStarted) return;
+  childStarted = true;
+  scanDocument(opts)
+    .then((result) => parent.postMessage({ type: 'sitescan:page', id, result }, '*'))
+    .catch((e) => parent.postMessage({ type: 'sitescan:page', id, error: String(e && (e as Error).message || e) }, '*'));
+}
+
+// ---------------- bookmark button (runs on a live site) ----------------
+
+async function checkSameSiteLinks(links: LinkInfo[], onProgress: (n: number, total: number) => void): Promise<Report['linkStatus']> {
+  const status: NonNullable<Report['linkStatus']> = {};
+  const urls = [...new Set(links.filter((l) => { try { return new URL(l.href).origin === location.origin; } catch { return false; } }).map((l) => l.href))].slice(0, 200);
+  let done = 0;
+  const worker = async () => {
+    while (urls.length) {
+      const u = urls.shift()!;
+      try {
+        let r = await fetch(u, { method: 'HEAD', redirect: 'follow', credentials: 'same-origin' });
+        if (r.status === 405 || r.status === 501) r = await fetch(u, { method: 'GET', redirect: 'follow', credentials: 'same-origin' });
+        status[u] = { status: r.status };
+      } catch {
+        status[u] = { status: 0, note: 'request failed' };
+      }
+      onProgress(++done, done + urls.length);
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  return status;
+}
+
+function overlay(): { set: (t: string) => void; close: () => void } {
+  const box = document.createElement('div');
+  box.setAttribute('role', 'status');
+  box.style.cssText = 'position:fixed;z-index:2147483647;right:16px;bottom:16px;max-width:320px;padding:14px 16px;border-radius:12px;background:#1b2129;color:#e8edf3;font:14px/1.4 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.45);border:1px solid #2f3a47';
+  box.innerHTML = '<strong style="color:#5eead4">Site Accessibility Scanner</strong><div data-t>Checking this page...</div>';
+  document.body.appendChild(box);
+  return {
+    set: (t) => ((box.querySelector('[data-t]') as HTMLElement).textContent = t),
+    close: () => box.remove(),
+  };
+}
+
+export async function bookmarkletRun(win: Window | null, appUrl: string): Promise<void> {
+  const ui = overlay();
+  try {
+    const settings = { ...DEFAULT_SETTINGS };
+    const report = makeReport('bookmarklet', location.href, settings);
+    const page = await scanDocument({ pageUrl: location.href, settings });
+    report.pages.push(page);
+    ui.set('Checking links on this site...');
+    report.linkStatus = await checkSameSiteLinks(page.links, (n, t) => ui.set(`Checking links on this site... ${n}/${t}`));
+    report.notes!.push('Links to other sites are not checked from the bookmark button. Use the command-line scanner for a full link check.');
+    finalizeReport(report);
+    if (!win || win.closed) {
+      ui.set('Pop-up was blocked. Downloading the report instead: open it in Site Accessibility Scanner with "Open a report".');
+      download(`site-scan-${location.host}.json`, JSON.stringify(report));
+      setTimeout(ui.close, 9000);
+      return;
+    }
+    ui.set('Sending the report to Site Accessibility Scanner...');
+    const target = new URL(appUrl).origin;
+    let acked = false;
+    const onMsg = (e: MessageEvent) => {
+      if (e.source === win && e.data?.type === 'sitescan:ack') acked = true;
+    };
+    window.addEventListener('message', onMsg);
+    for (let i = 0; i < 60 && !acked; i++) {
+      win.postMessage({ type: 'sitescan:report', report }, target);
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    window.removeEventListener('message', onMsg);
+    if (acked) {
+      ui.set('Done. The report is open in the Site Accessibility Scanner tab.');
+      setTimeout(ui.close, 4000);
+    } else {
+      ui.set('Site Accessibility Scanner did not answer. Downloading the report instead.');
+      download(`site-scan-${location.host}.json`, JSON.stringify(report));
+      setTimeout(ui.close, 9000);
+    }
+  } catch (e) {
+    ui.set('Site Accessibility Scanner could not finish: ' + String((e as Error)?.message || e));
+    setTimeout(ui.close, 9000);
+  }
+}
+
+function download(name: string, text: string) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+const api = { version: TOOL_NAME, scanDocument, childRun, bookmarkletRun, finalizeReport, makeReport, groupProblems, scoreCategories, overallScore, toMarkdown, toCsv, agentPrompt, rules: RULES };
+(window as unknown as { SiteScanner: typeof api }).SiteScanner = api;
+

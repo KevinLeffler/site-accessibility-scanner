@@ -1,0 +1,371 @@
+// Checks on the page's original source code, before the browser tidies it up:
+// HTML that breaks the HTML rules, and CSS (in <style> blocks and in the site's
+// style sheet files) that breaks the CSS rules or needs newer browsers.
+// Runs in the app, not inside the scanned page. Nothing here runs page code.
+
+import type { Issue, IssueNode } from '../shared/types';
+import { ruleIssue } from '../shared/report';
+
+const MAX = 40;
+
+/** Line number (1-based) of a position in a text. */
+function lineAt(text: string, i: number): number {
+  let n = 1;
+  for (let k = text.indexOf('\n'); k !== -1 && k < i; k = text.indexOf('\n', k + 1)) n++;
+  return n;
+}
+
+/** Same length as the source, with comments and script/style contents blanked, so positions still match. */
+function blank(html: string): string {
+  const keepLines = (s: string) => s.replace(/[^\n]/g, ' ');
+  return html
+    .replace(/<!--[\s\S]*?-->/g, keepLines)
+    .replace(/(<(script|style|textarea|template)\b[^>]*>)([\s\S]*?)(<\/\2\s*>)/gi, (_m, open, _t, body, close) => open + keepLines(body) + close);
+}
+
+function attrs(tag: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const m of tag.matchAll(/([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) {
+    const name = m[1].toLowerCase();
+    if (name.startsWith('<')) continue;
+    if (!(name in out)) out[name] = m[2] ?? m[3] ?? m[4] ?? '';
+  }
+  return out;
+}
+
+function shortTag(tag: string): string {
+  return tag.length > 200 ? tag.slice(0, 200) + '...' : tag;
+}
+
+const HTTP_EQUIV = new Set(['content-type', 'content-language', 'default-style', 'refresh', 'set-cookie', 'x-ua-compatible', 'content-security-policy']);
+const MIME = /^[a-z0-9!#$%&'*+.^_`|~-]+\/[a-z0-9!#$%&'*+.^_`|~-]+(\s*;.*)?$/i;
+const TEXT_TYPES = new Set(['text', 'search', 'url', 'tel', 'email', 'password']);
+const ATTR_TYPES: Record<string, Set<string>> = {
+  maxlength: TEXT_TYPES,
+  minlength: TEXT_TYPES,
+  pattern: TEXT_TYPES,
+  size: TEXT_TYPES,
+  placeholder: new Set([...TEXT_TYPES, 'number']),
+  multiple: new Set(['email', 'file']),
+  accept: new Set(['file']),
+  step: new Set(['number', 'range', 'date', 'month', 'week', 'time', 'datetime-local']),
+};
+
+export interface Sheet {
+  /** Address of the .css file. */
+  href: string;
+  text: string;
+}
+
+/** HTML rules on the raw page source. */
+export function htmlChecks(html: string): Issue[] {
+  const issues: Issue[] = [];
+  const src = blank(html);
+  const found: Record<string, IssueNode[]> = {};
+  const push = (rule: string, n: IssueNode) => {
+    const list = (found[rule] ??= []);
+    if (list.length < MAX) list.push(n);
+  };
+  const bodyAt = src.search(/<body[\s>]/i);
+  // Places inside <svg> or <template>, where other rules apply.
+  const foreign: [number, number][] = [];
+  for (const m of src.matchAll(/<(svg|math|template)\b[\s\S]*?<\/\1\s*>/gi)) foreign.push([m.index!, m.index! + m[0].length]);
+  const inForeign = (i: number) => foreign.some(([a, b]) => i > a && i < b);
+
+  for (const m of src.matchAll(/<([a-z][a-z0-9-]*)\b[^>]*>/gi)) {
+    const tag = m[0];
+    const name = m[1].toLowerCase();
+    const at = m.index!;
+    if (inForeign(at)) continue;
+    const line = lineAt(html, at);
+    const a = () => attrs(tag.slice(name.length + 1, -1));
+    const real = html.slice(at, at + tag.length);
+    switch (name) {
+      case 'link': {
+        const x = a();
+        if ('as' in x && !/(^|\s)(preload|modulepreload)(\s|$)/i.test(x.rel ?? ''))
+          push('std-link-as-not-preload', { selector: `link[rel="${x.rel ?? ''}"][as="${x.as}"]`, html: shortTag(real), note: `Line ${line}: rel="${x.rel ?? ''}" with as="${x.as}"` });
+        break;
+      }
+      case 'meta': {
+        const x = a();
+        if ('http-equiv' in x && !HTTP_EQUIV.has(x['http-equiv'].trim().toLowerCase()))
+          push('std-meta-http-equiv-invalid', { selector: `meta[http-equiv="${x['http-equiv']}"]`, html: shortTag(real), note: `Line ${line}: "${x['http-equiv']}" is not an HTML http-equiv value` });
+        break;
+      }
+      case 'script': {
+        const x = a();
+        if ('type' in x) {
+          const t = x.type.trim();
+          if (t && !/^(module|importmap|speculationrules)$/i.test(t) && !MIME.test(t))
+            push('std-script-type-invalid', { selector: `script[type="${t}"]`, html: shortTag(real), note: `Line ${line}: type="${t}"` });
+        }
+        break;
+      }
+      case 'input': {
+        const x = a();
+        const type = (x.type || 'text').trim().toLowerCase();
+        for (const [attr, ok] of Object.entries(ATTR_TYPES))
+          if (attr in x && !ok.has(type))
+            push('std-attr-not-allowed', { selector: `input[type="${type}"][${attr}]`, html: shortTag(real), note: `Line ${line}: ${attr} does not work on type="${type}"` });
+        break;
+      }
+      case 'style':
+        if (bodyAt !== -1 && at > bodyAt && !/<noscript\b[^>]*>(?:(?!<\/noscript>)[\s\S])*$/i.test(src.slice(0, at)))
+          push('std-style-in-body', { selector: 'body style', html: shortTag(real), note: `Line ${line}` });
+        break;
+    }
+  }
+
+  // Drop-downs with several pre-selected options.
+  for (const m of src.matchAll(/<select\b([^>]*)>([\s\S]*?)<\/select\s*>/gi)) {
+    if (/\bmultiple\b/i.test(m[1])) continue;
+    const sel = (m[2].match(/<option\b[^>]*\bselected\b/gi) ?? []).length;
+    if (sel > 1) {
+      const open = html.slice(m.index!, m.index! + m[1].length + 8);
+      push('std-select-many-selected', { selector: 'select', html: shortTag(open), note: `Line ${lineAt(html, m.index!)}: ${sel} options marked selected` });
+    }
+  }
+
+  // CSS inside <style> blocks of this page.
+  for (const m of html.matchAll(/<style\b([^>]*)>([\s\S]*?)<\/style\s*>/gi)) {
+    if (inForeign(m.index!)) continue;
+    const start = m.index! + m[0].indexOf('>') + 1;
+    for (const [rule, n] of cssFindings(m[2], { where: 'this page', lineOffset: lineAt(html, start) - 1, inHtml: true })) push(rule, n);
+  }
+
+  for (const [rule, ns] of Object.entries(found)) if (ns.length) issues.push(ruleIssue(rule, ns));
+  return issues;
+}
+
+/** CSS rules on one style sheet file. */
+export function sheetChecks(sheet: Sheet): Issue[] {
+  const found: Record<string, IssueNode[]> = {};
+  for (const [rule, n] of cssFindings(sheet.text, { where: sheet.href, lineOffset: 0, inHtml: false })) {
+    const list = (found[rule] ??= []);
+    if (list.length < MAX) list.push(n);
+  }
+  return Object.entries(found).map(([rule, ns]) => ruleIssue(rule, ns));
+}
+
+// ---------------- CSS ----------------
+
+const supportsCache = new Map<string, boolean>();
+function supports(prop: string, value: string): boolean {
+  const k = prop + ':' + value;
+  let v = supportsCache.get(k);
+  if (v === undefined) {
+    try {
+      v = CSS.supports(prop, value);
+    } catch {
+      v = false;
+    }
+    if (supportsCache.size > 20000) supportsCache.clear();
+    supportsCache.set(k, v);
+  }
+  return v;
+}
+const known = (prop: string) => supports(prop, 'inherit');
+
+function selectorOk(sel: string): boolean {
+  // Prefixed pseudo-classes for other browsers are fine there; only judge the rest.
+  if (/:-(moz|ms|o)-|::-(moz|ms|o)-|::?-webkit-/i.test(sel)) return true;
+  if (/&/.test(sel)) return true;
+  const k = 'sel:' + sel;
+  let v = supportsCache.get(k);
+  if (v === undefined) {
+    try {
+      document.createDocumentFragment().querySelector(sel.replace(/^::?[a-z-]+$/i, '*').replace(/::?(before|after|first-line|first-letter|placeholder|marker|selection|backdrop|file-selector-button|part\([^)]*\)|slotted\([^)]*\)|cue)(\([^)]*\))?/gi, '') || '*');
+      v = true;
+    } catch {
+      v = false;
+    }
+    supportsCache.set(k, v);
+  }
+  return v;
+}
+
+/** Newer CSS features and the browsers that do not have them yet. */
+const FEATURES: { test: (prop: string, value: string, block: Map<string, string>) => boolean; name: string; who: string }[] = [
+  { test: (p, _v, b) => p === 'backdrop-filter' && !b.has('-webkit-backdrop-filter'), name: 'backdrop-filter without -webkit-backdrop-filter', who: 'Safari and iPhone/iPad (iOS) 17 and older' },
+  { test: (p) => p === 'text-wrap' || p === 'text-wrap-style', name: 'text-wrap', who: 'Safari 17.3 and older, Firefox 120 and older' },
+  { test: (_p, v) => /\b\d*\.?\d+(dvh|svh|lvh|dvw|svw|lvw)\b/.test(v), name: 'dynamic viewport units (dvh / svh)', who: 'Safari 15.3 and older, Chrome 107 and older' },
+  { test: (_p, v) => /\bcolor-mix\(/.test(v), name: 'color-mix()', who: 'Safari 16.1 and older, Chrome 110 and older' },
+  { test: (p) => p === 'field-sizing' || p === 'interpolate-size', name: 'field-sizing / interpolate-size', who: 'Safari and Firefox' },
+  { test: (p) => p === 'anchor-name' || p === 'position-anchor', name: 'anchor positioning', who: 'Safari 18 and older, Firefox' },
+];
+const SELECTOR_FEATURES: { re: RegExp; name: string; who: string }[] = [
+];
+
+interface CssOpts {
+  where: string;
+  lineOffset: number;
+  inHtml: boolean;
+}
+
+/** Walks a style sheet and yields [rule id, finding] pairs. */
+function* cssFindings(css: string, o: CssOpts): Generator<[string, IssueNode]> {
+  // Blank comments (keeping line breaks) so positions match the original.
+  let text = css.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
+  const unclosed = text.indexOf('/*');
+  if (unclosed !== -1) {
+    yield ['std-css-parse-error', node(css, unclosed, o, 'A comment is opened with /* but never closed')];
+    text = text.slice(0, unclosed);
+  }
+  // @charset: only allowed as the very first bytes of a .css file.
+  for (const m of text.matchAll(/@charset\b[^;]*;?/gi)) {
+    if (o.inHtml || m.index! > 0) yield ['std-css-charset-misplaced', node(css, m.index!, o, o.inHtml ? '@charset inside a <style> block' : '@charset is not the first line of the file')];
+  }
+  yield* block(text, 0, text.length, css, o, 0);
+}
+
+function node(css: string, i: number, o: CssOpts, note: string, code?: string): IssueNode {
+  const line = lineAt(css, i) + o.lineOffset;
+  const where = o.inHtml ? `Line ${line} of this page` : `${o.where}, line ${line}`;
+  const snip = (code ?? css.slice(i, i + 120).split('\n')[0]).trim().slice(0, 160);
+  return { selector: o.inHtml ? 'style' : `link[href*="${shortName(o.where)}"]`, html: snip, note: `${where}: ${note}` };
+}
+
+function shortName(href: string): string {
+  try {
+    return new URL(href).pathname.split('/').pop() || href;
+  } catch {
+    return href;
+  }
+}
+
+/** Index of the brace that closes the one at `open`, skipping strings. */
+function closeOf(t: string, open: number, end: number): number {
+  let depth = 0;
+  for (let i = open; i < end; i++) {
+    const c = t[i];
+    if (c === '"' || c === "'") {
+      const j = t.indexOf(c, i + 1);
+      if (j === -1 || j > end) return -1;
+      i = j;
+    } else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return i;
+  }
+  return -1;
+}
+
+const NESTED_AT = /^@(media|supports|layer|container|document|-moz-document|scope|starting-style)\b/i;
+const SKIP_AT = /^@(font-face|page|keyframes|-webkit-keyframes|-moz-keyframes|counter-style|property|font-feature-values|font-palette-values|view-transition|position-try)\b/i;
+
+function* block(t: string, from: number, to: number, css: string, o: CssOpts, depth: number): Generator<[string, IssueNode]> {
+  let i = from;
+  while (i < to) {
+    while (i < to && /[\s;]/.test(t[i])) i++;
+    if (i >= to) break;
+    if (t[i] === '}') {
+      yield ['std-css-parse-error', node(css, i, o, 'An extra } with no matching {')];
+      i++;
+      continue;
+    }
+    const brace = t.indexOf('{', i);
+    const semi = t.indexOf(';', i);
+    if (t[i] === '@' && (semi !== -1 && semi < to && (brace === -1 || semi < brace))) {
+      i = semi + 1; // @import, @charset, @layer a, b;
+      continue;
+    }
+    if (brace === -1 || brace >= to) {
+      const rest = t.slice(i, to).trim();
+      if (rest) yield ['std-css-parse-error', node(css, i, o, 'Text after the last rule that is not inside { }')];
+      break;
+    }
+    const close = closeOf(t, brace, to);
+    const prelude = t.slice(i, brace).trim();
+    if (close === -1) {
+      yield ['std-css-parse-error', node(css, brace, o, 'A { is never closed with }', prelude.slice(0, 120) + ' {')];
+      break;
+    }
+    if (prelude.startsWith('@')) {
+      if (NESTED_AT.test(prelude) && depth < 6) yield* block(t, brace + 1, close, css, o, depth + 1);
+      else if (!SKIP_AT.test(prelude) && !/^@/.test(prelude)) yield* decls(t, brace + 1, close, css, o, depth);
+    } else {
+      if (!prelude) yield ['std-css-parse-error', node(css, brace, o, 'A { with no selector before it')];
+      else {
+        for (const part of prelude.split(/,(?![^(]*\))/)) {
+          const sel = part.trim();
+          if (!sel || !selectorOk(sel)) {
+            yield ['std-css-invalid-selector', node(css, i, o, sel ? `"${sel.slice(0, 80)}" is not a valid selector` : 'Empty selector in a list (an extra comma)', prelude.slice(0, 160))];
+            break;
+          }
+        }
+        for (const f of SELECTOR_FEATURES)
+          if (f.re.test(prelude)) yield ['compat-css-feature', node(css, i, o, `${f.name} does not work in ${f.who}`, prelude.slice(0, 160))];
+      }
+      yield* decls(t, brace + 1, close, css, o, depth);
+    }
+    i = close + 1;
+  }
+}
+
+function* decls(t: string, from: number, to: number, css: string, o: CssOpts, depth: number): Generator<[string, IssueNode]> {
+  // Split on ; at this level; anything with { } inside is a nested rule.
+  const parts: [number, string][] = [];
+  let start = from;
+  let par = 0;
+  for (let i = from; i < to; i++) {
+    const c = t[i];
+    if (c === '"' || c === "'") {
+      const j = t.indexOf(c, i + 1);
+      i = j === -1 || j > to ? to : j;
+    } else if (c === '(') par++;
+    else if (c === ')') par = Math.max(0, par - 1);
+    else if (c === '{' && depth < 6) {
+      const close = closeOf(t, i, to);
+      if (close === -1) break;
+      yield* block(t, start, close + 1, css, o, depth + 1);
+      i = close;
+      start = close + 1;
+    } else if (c === ';' && par === 0) {
+      parts.push([start, t.slice(start, i)]);
+      start = i + 1;
+    }
+  }
+  if (start < to) parts.push([start, t.slice(start, to)]);
+  const seen = new Map<string, string>();
+  const list: [number, string, string][] = [];
+  for (const [at, raw] of parts) {
+    const d = raw.trim();
+    if (!d) continue;
+    const pos = at + raw.indexOf(d);
+    const colon = d.indexOf(':');
+    if (colon <= 0) {
+      yield ['std-css-parse-error', node(css, pos, o, `"${d.slice(0, 60)}" is missing a colon (property: value)`, d)];
+      continue;
+    }
+    const prop = d.slice(0, colon).trim().toLowerCase();
+    const value = d.slice(colon + 1).replace(/!\s*important\s*$/i, '').trim();
+    seen.set(prop, value);
+    list.push([pos, prop, value]);
+  }
+  for (const [pos, prop, value] of list) {
+    if (prop.startsWith('--')) continue; // custom properties may hold anything
+    const code = `${prop}: ${value}`;
+    if (/^[*_]/.test(prop) || !/^-?[a-z][a-z0-9-]*$/.test(prop)) {
+      yield ['std-css-unknown-property', node(css, pos, o, `"${prop}" is not a CSS property (old browser hack or typo)`, code)];
+      continue;
+    }
+    const prefixed = /^-[a-z]+-/.exec(prop);
+    if (prefixed) {
+      const std = prop.slice(prefixed[0].length);
+      if (known(std) && !seen.has(std) && !(std === 'box-orient' || std === 'line-clamp' || std === 'text-size-adjust' || std === 'appearance'))
+        yield ['std-css-vendor-prefix', node(css, pos, o, `${prop} has no standard ${std} next to it`, code)];
+      continue;
+    }
+    if (!known(prop)) {
+      yield ['std-css-unknown-property', node(css, pos, o, `"${prop}" is not a CSS property this browser knows`, code)];
+      continue;
+    }
+    for (const f of FEATURES) if (f.test(prop, value, seen)) yield ['compat-css-feature', node(css, pos, o, `${f.name} does not work in ${f.who}`, code)];
+    // Values with variables, functions of other browsers or IE hacks cannot be judged here.
+    if (!value) {
+      yield ['std-css-invalid-value', node(css, pos, o, `${prop} has no value`, code)];
+      continue;
+    }
+    if (/var\(|env\(|attr\(|expression\(|-(webkit|moz|ms|o)-|\\9|progid:/i.test(value)) continue;
+    if (!supports(prop, value)) yield ['std-css-invalid-value', node(css, pos, o, `"${value.slice(0, 80)}" is not a valid value for ${prop}`, code)];
+  }
+}
