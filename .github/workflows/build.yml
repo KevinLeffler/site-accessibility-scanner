@@ -124,7 +124,7 @@ jobs:
         shell: bash
         run: |
           gh release view updates -R "$REPO" > /dev/null 2>&1 || gh release create updates -R "$REPO" --prerelease --latest=false --title "App updates (not a download)" --notes "The app reads this to update itself. To download the app, go to the latest release instead: https://github.com/$REPO/releases/latest"
-          mac=$(ls built/*/*.app.tar.gz | head -1)
+          mac=$(find built -name '*.app.tar.gz' | head -1)
           cp "$mac" "mac-update-$TAG.app.tar.gz"
           gh release upload updates "mac-update-$TAG.app.tar.gz" -R "$REPO" --clobber
           gh release view "$TAG" -R "$REPO" --json assets > assets.json
