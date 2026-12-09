@@ -651,22 +651,26 @@ function customChecks(pageUrl: string, settings: ScanSettings, focusCheck = true
 
 function collectLinks(): LinkInfo[] {
   const out: LinkInfo[] = [];
-  const seen = new Set<string>();
+  const seen = new Map<string, LinkInfo>();
+  // What a link is called: its words, or else its label, tooltip, or the text of its picture.
+  const nameOf = (el: Element) =>
+    (el.textContent?.trim() || el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('alt') || el.querySelector('img[alt]')?.getAttribute('alt') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
   const push = (el: Element, url: string | null, type: LinkInfo['type']) => {
     if (!url) return;
     const u = resolve(url, document.baseURI);
     if (!u || !/^https?:$/.test(u.protocol)) return;
     u.hash = '';
     const key = type + ' ' + u.href;
-    if (seen.has(key)) return;
-    seen.add(key);
-    out.push({
-      href: u.href,
-      text: type === 'a' ? (el.textContent || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 80) : '',
-      selector: selectorFor(el),
-      html: snippet(el, 160),
-      type,
-    });
+    const have = seen.get(key);
+    if (have) {
+      // A second link to the same address under another name ("Membership", "Cancel membership"): keep both names.
+      const name = type === 'a' ? nameOf(el) : '';
+      if (name && have.text.length < 200 && !have.text.split(' | ').includes(name)) have.text = have.text ? have.text + ' | ' + name : name;
+      return;
+    }
+    const link: LinkInfo = { href: u.href, text: type === 'a' ? nameOf(el) : '', selector: selectorFor(el), html: snippet(el, 160), type };
+    seen.set(key, link);
+    out.push(link);
   };
   document.querySelectorAll('a[href], area[href]').forEach((el) => push(el, el.getAttribute('href'), 'a'));
   document.querySelectorAll('img[src]').forEach((el) => push(el, el.getAttribute('src'), 'img'));

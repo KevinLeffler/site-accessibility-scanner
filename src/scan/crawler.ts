@@ -111,6 +111,10 @@ export interface CrawlCheckpoint {
   sitemapsRead?: boolean;
   /** Pages only the sitemap lists, waiting behind the linked pages (scans with a page limit). */
   later?: string[];
+  /** The site this scan was signed in to (never the sign-in itself). */
+  signedInTo?: string;
+  /** Addresses a signed-in scan must not open. */
+  skipped?: string[];
 }
 
 const NON_PAGE = /\.(pdf|jpe?g|png|gif|webp|svg|avif|ico|bmp|tiff?|zip|rar|7z|gz|tgz|mp4|m4v|mp3|wav|webm|mov|avi|docx?|xlsx?|pptx?|csv|txt|xml|json|js|mjs|css|woff2?|ttf|otf|eot|exe|msi|dmg|apk|rss|atom)$/i;
@@ -120,6 +124,8 @@ const CHECKPOINT_EVERY_MS = 90_000;
 /** Most sitemap files read in one scan (a sitemap can point at more sitemaps). */
 const MAX_SITEMAPS = 50;
 const MAX_PDFS = 100;
+/** Once this many style files are checked, files from other websites are no longer added. */
+const MAX_SHEETS = 300;
 const MAX_PDF_REFS = 200;
 const MAX_PDF_BYTES = 20 * 1024 * 1024;
 const IP_HOST = /^(\d{1,3}(\.\d{1,3}){3}|\[.*\])$/;
@@ -138,28 +144,57 @@ const PROOF_EVERY = 20;
 /** ...and after this many when an answer looked like a signed-out visitor's. */
 const SUSPECT_AFTER = 3;
 const MAX_SKIPPED = 2000;
+/** After a new sign-in, at most this many addresses are opened one at a time. */
+const CAREFUL_MAX = 25;
 
-const ACTION_WORDS = 'log-?out|sign-?out|log-?off|sign-?off|delete|remove|destroy|trash|erase|purge|cancel|unsubscribe|deactivate|revoke|disconnect|unlink|clear|empty|approve|reject|publish|unpublish|duplicate|impersonate|reorder';
-/** "delete", "delete-account", "order-cancel": an action word that is a whole part of the name. */
-const ACTION_PART = new RegExp(`^(?:[a-z0-9-]*-)?(?:${ACTION_WORDS})(?:-[a-z0-9-]*)?$`);
+/** Signing out. These words mean it wherever they stand in a name: "logout.action", "doLogout", "user-sign-out". */
+const SIGN_OUT = /(?:^|-|do|user|auth)(?:log-?out|sign-?out|log-?off|sign-?off|abmelden|ausloggen|deconnexion|deconnecter|cerrar-?sesion|desconectar|uitloggen|afmelden|logga-?ut|log-?ud|wyloguj)/;
+/** Words that always mean "this does something", as a whole word of a name: "delete", "account-delete-7". */
+const STRONG_PART = /(?:^|-)(?:delete|destroy|erase|purge|unsubscribe|deactivate|revoke|disconnect|unlink|impersonate|terminate)(?:-|$)/;
+/**
+ * Everyday words. They mean an action when they are the whole name ("cancel", "clear"), or
+ * stand with the thing they act on ("cancel-order", "empty-cart", "remove-12"). They do not
+ * in "clear-glass-vase" or "how-to-cancel-an-order": those are ordinary pages.
+ */
+const EVERYDAY = 'remove|trash|cancel|clear|empty|approve|reject|publish|unpublish|duplicate|reorder|disable|del|kill|exit';
+const THINGS = 'all|order|orders|account|item|items|cart|basket|bag|subscription|membership|address|card|booking|reservation|user|session|sessions|post|comment|file|message|payment|plan|\\d+';
+const EVERYDAY_PART = new RegExp(`^(?:(?:${EVERYDAY})(?:-(?:${THINGS}))?|(?:${THINGS})-(?:${EVERYDAY}))$`);
 /** A one-time security code in an address means the address does something. */
-const TOKEN_KEY = /^(?:_?wpnonce|_?nonce|_?csrf(?:[-_]?token)?|csrfmiddlewaretoken|authenticity_token|_?token|sesskey|_?xsrf(?:[-_]?token)?)$/i;
-const ACTION_TEXT = /^(?:log ?out|sign ?out|log ?off|sign ?off|delete|remove|cancel|unsubscribe|deactivate|trash|empty (?:cart|basket|bag|trash)|clear (?:cart|basket|bag|all))\b/i;
+const TOKEN_KEY = /^(?:_?wpnonce|_?nonce|_?csrf(?:[-_]?token)?|csrfmiddlewaretoken|authenticity_token|__requestverificationtoken|form[-_]?key|_?token|sesskey|_?xsrf(?:[-_]?token)?)$/i;
+/** "?action=delete", "?do=cancel": the name of the question says its answer is an action. */
+const ACTION_KEY = /^(?:action|do|cmd|op|task|act|mode|_?method)$/i;
+/** Link names. Signing out counts wherever it stands ("Not you? Sign out"); the others at the start. */
+const SIGN_OUT_TEXT = /\b(?:log ?out|sign ?out|log ?off|sign ?off|abmelden|ausloggen|d[eé]connexion|cerrar sesi[oó]n|uitloggen|afmelden|logga ut)\b/i;
+const ACTION_TEXT = /^(?:delete|remove|cancel|unsubscribe|deactivate|trash|empty (?:cart|basket|bag|trash)|clear (?:cart|basket|bag|all))\b/i;
+
+/** A part of an address, made plain: "doLogout.action" -> "do-logout". */
+function plainPart(s: string): string {
+  let t = s;
+  try { t = decodeURIComponent(s); } catch { /* keep as written */ }
+  return t.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase().replace(/[_\s]+/g, '-').replace(/\.[a-z0-9]{1,6}$/, '');
+}
 
 /**
  * Does opening this address look like it DOES something (signs out, deletes, cancels)?
  * A signed-in scan never opens such an address: for a signed-in visitor, a link can be a button.
- * It cannot know every site's addresses, so the app also tells people to use a plain visitor account.
+ * `text` is what the links to it are called. It cannot know every site's addresses, so the
+ * app also tells people to use a plain visitor account.
  */
 export function actionLike(u: URL, text = ''): boolean {
-  const part = (s: string) => {
-    let t = s;
-    try { t = decodeURIComponent(s); } catch { /* keep as written */ }
-    return ACTION_PART.test(t.toLowerCase().replace(/_/g, '-').replace(/\.(?:php|aspx?|jsp|html?|do|cgi)$/, ''));
-  };
-  if (u.pathname.split('/').some(part)) return true;
-  for (const [k, v] of u.searchParams) if (TOKEN_KEY.test(k) || part(k) || part(v)) return true;
-  return ACTION_TEXT.test(text.trim().replace(/\s+/g, ' ').slice(0, 60));
+  const parts = u.pathname.split('/').map(plainPart);
+  if (parts.some((p, i) => SIGN_OUT.test(p) || STRONG_PART.test(p) || EVERYDAY_PART.test(p) || (/^(?:end|close)$/.test(p) && /^sessions?$/.test(parts[i - 1] ?? '')))) return true;
+  for (const [k, v] of u.searchParams) {
+    if (TOKEN_KEY.test(k)) return true;
+    const key = plainPart(k);
+    const value = plainPart(v);
+    if (SIGN_OUT.test(key) || SIGN_OUT.test(value) || STRONG_PART.test(key) || EVERYDAY_PART.test(key)) return true;
+    if (ACTION_KEY.test(k) && (STRONG_PART.test(value) || EVERYDAY_PART.test(value))) return true;
+  }
+  // A page can link to one address under several names: each is looked at.
+  return text.split(' | ').some((t) => {
+    const name = t.trim().replace(/\s+/g, ' ').slice(0, 80);
+    return SIGN_OUT_TEXT.test(name) || ACTION_TEXT.test(name);
+  });
 }
 
 /** The same site, a sub-site of it, or the site it is a sub-site of (names without "www."). */
@@ -167,12 +202,33 @@ function relatedHosts(a: string, b: string): boolean {
   return a === b || a.endsWith('.' + b) || b.endsWith('.' + a);
 }
 
-/** Two addresses of the same page, whatever comes after "?" or "#". */
+/** Two addresses of the same page: same site, same path, same part after "?". */
 function samePage(a: string, b: string): boolean {
   try {
     const x = new URL(a);
     const y = new URL(b);
-    return bareHost(x.hostname) === bareHost(y.hostname) && x.pathname.replace(/\/+$/, '') === y.pathname.replace(/\/+$/, '');
+    return bareHost(x.hostname) === bareHost(y.hostname) && x.pathname.replace(/\/+$/, '') === y.pathname.replace(/\/+$/, '') && x.search === y.search;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Did this answer end on the sign-in page (`gate`: where a stranger who asks for the
+ * members' page `page` is sent)? Sites add "come back to" notes after the "?", so only the
+ * path counts. A site that keeps all its pages on one path ("index.php?route=...") is told
+ * apart by the "?" values in which the sign-in page differs from the members' page.
+ */
+function onGate(final: string, gate: string, page: string): boolean {
+  try {
+    const f = new URL(final);
+    const g = new URL(gate);
+    const p = new URL(page);
+    const path = (u: URL) => u.pathname.replace(/\/+$/, '');
+    if (bareHost(f.hostname) !== bareHost(g.hostname) || path(f) !== path(g)) return false;
+    if (path(g) !== path(p) || bareHost(g.hostname) !== bareHost(p.hostname)) return true;
+    const telling = [...g.searchParams.keys()].filter((k) => g.searchParams.get(k) !== p.searchParams.get(k));
+    return telling.length > 0 && telling.every((k) => f.searchParams.get(k) === g.searchParams.get(k));
   } catch {
     return false;
   }
@@ -251,6 +307,13 @@ export class Crawler {
   private dropped: { url: string; depth: number }[] = [];
   private signOuts = 0;
   private firstSignOutAt = 0;
+  /** After a new sign-in: this many addresses are opened one at a time, with a check after each. */
+  private careful = 0;
+  private lastAsked: { url: string; depth: number } | null = null;
+  /** Addresses that signed the scan out when it opened them. */
+  private signOutLinks: string[] = [];
+  /** Pages being downloaded right now. */
+  private inflight = new Map<string, { item: { url: string; depth: number }; got: Promise<{ item: { url: string; depth: number }; res: FetchResult }> }>();
   /** Waiting for the person to sign in again. */
   private needsSignIn = false;
   /** Addresses not opened while signed in, because they look like they do something. */
@@ -276,6 +339,8 @@ export class Crawler {
       // Older resume points have no flag; their queue was built without the sitemap, so leave it be.
       this.sitemapsRead = resume.sitemapsRead ?? true;
       this.later = resume.later ?? [];
+      this.signedInTo = resume.signedInTo ?? '';
+      this.skipped = new Set(resume.skipped ?? []);
       for (const p of this.report.pages) this.interner.intern(p);
       this.queue = resume.queue;
       this.seen = new Set(resume.seen);
@@ -426,7 +491,7 @@ export class Crawler {
     const hrefs = [...doc.querySelectorAll('link[rel~="stylesheet"][href]')].map((l) => { try { return new URL(l.getAttribute('href')!, base).href; } catch { return ''; } }).filter((h) => h && !this.css.has(h));
     for (const href of hrefs.slice(0, 20)) {
       const text = await call<string | null>('fetch_text', { url: href }).catch(() => null);
-      if (text != null && this.siteOf(new URL(href)) && this.rawCss.size < 200) this.rawCss.set(href, text);
+      if (text != null && this.rawCss.size < 200) this.rawCss.set(href, text);
       // Make url(...) inside the sheet point at the right place once it sits in the page.
       this.css.set(href, text == null ? null : text.replace(/url\(\s*(['"]?)(?!data:|https?:|\/\/|#)([^'")]+)\1\s*\)/gi, (_m, q, u) => { try { return `url(${q}${new URL(u, href).href}${q})`; } catch { return _m; } }));
       if (this.css.size > 400) this.css.delete(this.css.keys().next().value!);
@@ -444,13 +509,28 @@ export class Crawler {
       if (!href) continue;
       let abs: string;
       try { abs = new URL(href, pageUrl).href; } catch { continue; }
-      if (!this.siteOf(new URL(abs)) || this.sheetsChecked.has(abs)) continue;
+      if (this.sheetsChecked.has(abs)) continue;
+      // A style file from another website is another company's code. It is checked for
+      // mistakes too, but reported apart, outside the score (the owner cannot fix it).
+      // The owner's own files often sit on a sister address (a parent site, a sub-site, a
+      // "static." name), whatever "Include sub-sites" says: those are not another company's.
+      const at = new URL(abs);
+      const own = !!this.siteOf(at) || relatedHosts(bareHost(at.hostname), this.siteHost);
+      const other = !/^https?:$/.test(at.protocol) ? null : !own;
+      if (other === null || (other && (!this.settings.categories.includes('standards') || this.sheetsChecked.size >= MAX_SHEETS))) {
+        this.rawCss.delete(abs);
+        continue;
+      }
       // Desktop already downloaded it with the page's styles; the browser version fetches it here.
       const text = this.rawCss.get(abs) ?? (isDesktop ? null : await this.getText(abs));
-      if (text == null) continue;
+      if (text == null) {
+        // Another website may not let a browser read its file: do not ask again on every page.
+        if (other && !isDesktop) this.sheetsChecked.add(abs);
+        continue;
+      }
       this.sheetsChecked.add(abs);
       this.rawCss.delete(abs);
-      out.push({ href: abs, text });
+      out.push(other ? { href: abs, text, other } : { href: abs, text });
     }
     return out;
   }
@@ -593,6 +673,7 @@ export class Crawler {
       let u: URL;
       try { u = new URL(key); } catch { continue; }
       if (!/^https?:$/.test(u.protocol) || !/\.pdf$/i.test(u.pathname)) continue;
+      if (this.unsafe(key, l.text)) continue; // signed in: "Delete receipt.pdf" is not downloaded either
       let e = this.pdfs.get(key);
       if (!e) {
         if (this.pdfs.size >= MAX_PDFS) {
@@ -615,6 +696,7 @@ export class Crawler {
         await new Promise((r) => setTimeout(r, 400));
         continue;
       }
+      if (this.unsafe(url)) continue;
       const bytes = await this.getBytes(url);
       this.pdfs.get(url)!.facts = bytes ? await inspectPdf(bytes).catch(() => null) : null;
     }
@@ -671,20 +753,37 @@ export class Crawler {
     const saved = await call<SavedSignIn | null>('signin_use', { url: want ? this.start : null }).catch(() => null);
     if (!want) return;
     const site = new URL(this.start).host;
-    if (!saved) {
-      this.report.notes!.push(`"Check pages behind a login" was on, but no sign-in is saved for ${site}. It was checked as a signed-out visitor. Sign in under Scan options.`);
+    if (saved) this.useSignIn(saved);
+    if (saved && (await this.signInWorks())) {
+      this.signedInTo = site;
       return;
     }
-    this.signIn = saved;
-    this.signedInTo = site;
-    if (await this.signInWorks()) return;
-    // The saved sign-in has ended. With someone there, say so before an hour is spent on the wrong pages.
-    if (!this.unattended && !this.resumed) {
-      await this.dropSignIn();
-      throw new Error(`The sign-in for ${site} has ended. Open Scan options, sign in again, then start the check.`);
+    // No sign-in, or it has ended. A scan that is carried on after a restart was signed in before.
+    const was = this.resumed && !!this.signedInTo;
+    if (!this.unattended) {
+      // With someone there, say so before an hour is spent on the wrong pages.
+      if (saved && !this.resumed) {
+        await this.dropSignIn();
+        throw new Error(`The sign-in for ${site} has ended. Open Scan options, sign in again, then start the check.`);
+      }
+      if ((saved || was) && (await this.waitForSignIn())) {
+        if (!this.stopped) this.signedInTo = site;
+        return;
+      }
     }
-    if (!this.unattended && (await this.waitForSignIn())) return;
-    await this.dropSignIn(`The sign-in saved for ${site} had ended, so the site was checked as a signed-out visitor. Sign in again under Scan options.`);
+    await this.dropSignIn(
+      saved || was
+        ? `The sign-in for ${site} had ended, so ${was ? 'the rest of ' : ''}the site was checked as a signed-out visitor. Sign in again under Scan options.`
+        : `"Check pages behind a login" was on, but no sign-in is saved for ${site}. It was checked as a signed-out visitor. Sign in under Scan options.`,
+    );
+  }
+
+  private useSignIn(saved: SavedSignIn) {
+    // The page that proves the sign-in is asked for again and again. If its address looks
+    // like it does something, it is never asked for: the scan then cannot tell when the sign-in ends.
+    let risky = false;
+    try { risky = actionLike(new URL(saved.page)); } catch { risky = true; }
+    this.signIn = risky ? { ...saved, proven: false } : saved;
   }
 
   /** Asks the site for the page only signed-in visitors get. True also when the app cannot tell. */
@@ -692,7 +791,8 @@ export class Crawler {
     const s = this.signIn;
     if (!s?.proven) return true;
     const res = await call<FetchResult>('fetch_page', { url: s.page }).catch(() => null);
-    if (!res || !res.status) return true; // no answer says nothing about the sign-in
+    // No answer, "too many requests" or a server fault say nothing about the sign-in.
+    if (!res || !res.status || res.status === 429 || res.status >= 500) return true;
     return res.status < 400 && samePage(res.finalUrl, s.page);
   }
 
@@ -700,29 +800,34 @@ export class Crawler {
   private async waitForSignIn(): Promise<boolean> {
     this.needsSignIn = true;
     this.pause();
+    // Nobody may come back for hours: the computer may sleep while it waits.
+    void call('keep_awake', { on: false }).catch(() => {});
     await this.gate();
     this.needsSignIn = false;
     if (this.stopped) return true;
+    void call('keep_awake', { on: true }).catch(() => {});
     const fresh = await call<SavedSignIn | null>('signin_use', { url: this.start }).catch(() => null);
     if (!fresh) return false;
-    this.signIn = fresh;
+    this.useSignIn(fresh);
     return this.signInWorks();
   }
 
   private async dropSignIn(note?: string) {
     this.signIn = null;
+    this.careful = 0;
     await call('signin_use', { url: null }).catch(() => {});
     if (note) this.report.notes!.push(note);
   }
 
   /**
    * Counts one answer from the site while signed in. `lost` = the address gave no page to
-   * check (an error, or it led to a page already checked, or to another website): that is
+   * check (an error, the sign-in page, a page already checked, another website): that is
    * what a signed-out visitor gets for a members' page. `odd` = this one looks like it.
    */
   private noteAnswer(item: { url: string; depth: number }, lost: boolean, odd = false) {
     if (!this.signIn?.proven) return;
     this.sinceProof++;
+    this.lastAsked = item;
     if (lost && this.dropped.length < 2000) this.dropped.push(item);
     if (odd) this.suspect = true;
   }
@@ -733,44 +838,72 @@ export class Crawler {
    * waits for a new sign-in, then asks again for every address that gave nothing since it last
    * knew it was signed in (`again` puts them back in line). With nobody there, it carries on
    * signed out and says so.
+   *
+   * Right after a new sign-in the scan goes one address at a time and asks after each one
+   * (`careful`). If the sign-in ends again, that one address is what signs out: it is left
+   * alone from then on, so a sign-out link the scan did not know cannot loop for ever.
    */
   private async proofStep(again: (items: { url: string; depth: number }[]) => void, force = false) {
     if (!this.signIn?.proven) return;
-    if (!force && this.sinceProof < (this.suspect ? SUSPECT_AFTER : PROOF_EVERY)) return;
+    const oneByOne = this.careful > 0;
+    if (!force && this.sinceProof < (oneByOne ? 1 : this.suspect ? SUSPECT_AFTER : PROOF_EVERY)) return;
+    if (oneByOne && this.sinceProof) this.careful--;
+    const culprit = oneByOne && this.sinceProof === 1 ? this.lastAsked : null;
     this.sinceProof = 0;
     this.suspect = false;
     if (await this.signInWorks()) {
       this.dropped = [];
       return;
     }
-    const at = this.report.pages.length;
-    const lost = this.dropped;
+    const at = this.report.pages.length || 1;
+    let lost = this.dropped;
     this.dropped = [];
-    if (!this.unattended && (await this.waitForSignIn())) {
-      if (this.stopped) return;
+    if (culprit) {
+      this.signOutLinks.push(culprit.url);
+      for (const k of this.addressKeys(culprit.url)) this.skipped.add(k);
+      lost = lost.filter((x) => x.url !== culprit.url);
+    }
+    const renewed = !this.unattended && (await this.waitForSignIn());
+    if (this.stopped) {
+      this.report.notes!.push(`The site ended the sign-in near page ${at}, and the scan was stopped there. Pages only members see may be missing after that point.`);
+      return;
+    }
+    if (renewed) {
       this.signOuts++;
-      this.firstSignOutAt ||= at || 1;
+      this.firstSignOutAt ||= at;
       again(lost);
       return;
     }
-    if (this.stopped) return;
-    await this.dropSignIn(`The site ended the sign-in near page ${at || 1}. The pages after that were checked as a signed-out visitor, and pages only members see were left out.`);
+    // Carrying on signed out: the members' pages that gave nothing are not broken links.
+    for (const it of lost) delete this.report.linkStatus![it.url];
+    await this.dropSignIn(`The site ended the sign-in near page ${at}. The pages after that were checked as a signed-out visitor, and pages only members see were left out.`);
+  }
+
+  /** The ways one address is written in this scan: as found, and as the site's main address. */
+  private addressKeys(url: string): string[] {
+    try {
+      const c = this.canon(new URL(url));
+      return c === url ? [url] : [url, c];
+    } catch {
+      return [url];
+    }
   }
 
   /**
    * Signed in: an address on the site that looks like it does something (sign out, delete)
-   * is never opened, not as a page and not by the link check.
+   * is never opened: not as a page, not by the link check, not as a PDF.
    */
   private unsafe(url: string, text = ''): boolean {
     const s = this.signIn;
     if (!s) return false;
     // One link named "Cancel" marks the address for good, also where another link to it has no such name.
-    if (this.skipped.has(url)) return true;
+    const keys = this.addressKeys(url);
+    if (keys.some((k) => this.skipped.has(k))) return true;
     let u: URL;
     try { u = new URL(url); } catch { return false; }
     const host = bareHost(u.hostname);
     if (!s.hosts.some((h) => relatedHosts(host, h)) || !actionLike(u, text)) return false;
-    if (this.skipped.size < MAX_SKIPPED) this.skipped.add(url);
+    if (this.skipped.size < MAX_SKIPPED) for (const k of keys) this.skipped.add(k);
     return true;
   }
 
@@ -872,12 +1005,13 @@ export class Crawler {
     if (isDesktop) void call('keep_awake', { on: true }).catch(() => {});
     const linkWorkers = [this.linkWorker(), this.linkWorker(), this.pdfWorker()];
     type Item = { url: string; depth: number };
-    const inflight = new Map<string, { item: Item; got: Promise<{ item: Item; res: FetchResult }> }>();
+    const inflight = this.inflight;
     // After a new sign-in: ask again for the addresses that gave nothing while signed out,
     // and for the ones still on their way (they were asked for while signed out too).
     const again = (items: Item[]) => {
       const back = [...items, ...[...inflight.values()].map((x) => x.item)];
       inflight.clear();
+      this.careful = Math.min(back.length, CAREFUL_MAX);
       for (const it of back.reverse()) {
         this.leftSite = this.leftSite.filter((u) => u !== it.url);
         this.queue.unshift(it);
@@ -912,7 +1046,7 @@ export class Crawler {
           this.queue.push({ url, depth: 1 });
         }
         // The first page goes alone: where it ends up decides which site this is.
-        const ahead = firstDone ? prefetch : 1;
+        const ahead = firstDone && !this.careful ? prefetch : 1;
         while (inflight.size < ahead && this.queue.length && this.report.pages.length + inflight.size < pageLimit(this.settings)) {
           const item = this.queue.shift()!;
           if (this.done.has(item.url)) continue; // reached earlier through another address
@@ -952,6 +1086,13 @@ export class Crawler {
         // "This folder only" means the folder the start page really lives in (/shop -> /shop/).
         else if (first) this.folder = final.pathname.replace(/[^/]*$/, '');
         if (first) await startSiteWork();
+        // Signed in, and the answer is the sign-in page instead of the page asked for: the
+        // scan has been signed out (or may not see this page). It is not a page to check.
+        const si = this.signIn;
+        if (si?.proven && si.gate && onGate(final.href, si.gate, si.page) && !onGate(item.url, si.gate, si.page)) {
+          this.noteAnswer(item, true, true);
+          continue;
+        }
         if (!this.siteOf(final)) {
           this.leftSite.push(item.url); // a page of the site that redirects to another website
           this.noteAnswer(item, true, true);
@@ -988,6 +1129,9 @@ export class Crawler {
         this.emit();
         if (Date.now() - this.lastCheckpoint > CHECKPOINT_EVERY_MS) await this.checkpoint();
       }
+      // The page limit ended the scan before its last look at the sign-in: say so if it is gone.
+      if (!this.stopped && this.signIn?.proven && this.sinceProof && !(await this.signInWorks()))
+        await this.dropSignIn('The site ended the sign-in near the end of the scan. Some of the last pages only members see may be missing.');
       this.pagesFinished = true;
       if (!this.stopped && this.linkQueue.length) {
         this.phase = 'links';
@@ -1021,8 +1165,12 @@ export class Crawler {
       this.report.notes!.unshift(`Checked while signed in to ${this.signedInTo}. This report covers pages behind the login, and parts of them (a name, an order) may show in it. Think before you share it.`);
     if (this.signOuts)
       this.report.notes!.push(`The site ended the sign-in ${this.signOuts === 1 ? 'once' : this.signOuts + ' times'} during the scan (first near page ${this.firstSignOutAt}). The scan carried on after a new sign-in. A few pages around ${this.signOuts === 1 ? 'that moment' : 'those moments'} may have been checked as a signed-out visitor.`);
+    // Addresses in notes are shown without the part after "?": it can hold a one-time code.
+    const bare = (u: string) => { try { const x = new URL(u); return x.origin + x.pathname + (x.search ? '?...' : ''); } catch { return u; } };
+    if (this.signOutLinks.length)
+      this.report.notes!.push(`${this.signOutLinks.length === 1 ? 'This address' : 'These addresses'} signed the scan out when it was opened, so ${this.signOutLinks.length === 1 ? 'it was' : 'they were'} left alone after that: ${this.signOutLinks.slice(0, 5).map(bare).join(', ')}`);
     if (this.skipped.size) {
-      const list = [...this.skipped];
+      const list = [...new Set([...this.skipped].map(bare))];
       this.report.notes!.push(`${list.length}${list.length >= MAX_SKIPPED ? ' or more' : ''} address${list.length === 1 ? ' was' : 'es were'} not opened, because the scan was signed in and ${list.length === 1 ? 'it looks' : 'they look'} like ${list.length === 1 ? 'it does' : 'they do'} something (sign out, delete, cancel): ${list.slice(0, 5).join(', ')}${list.length > 5 ? ' ...' : ''}`);
     }
     if (this.stopped) this.report.notes!.push(`The scan was stopped early after ${this.report.pages.length} pages.`);
@@ -1060,7 +1208,8 @@ export class Crawler {
       scope: this.scope,
       settings: this.settings,
       report: packReport(this.report),
-      queue: this.queue,
+      // Pages on their way, and members' pages that gave nothing while signed out, are asked for again.
+      queue: [...[...this.inflight.values()].map((x) => x.item), ...(this.signIn?.proven ? this.dropped : []), ...this.queue],
       seen: [...this.seen],
       linkQueue: this.linkQueue,
       linkSeen: [...this.linkSeen],
@@ -1069,6 +1218,8 @@ export class Crawler {
       savedAt: new Date().toISOString(),
       sitemapsRead: this.sitemapsRead,
       later: this.later,
+      signedInTo: this.signedInTo || undefined,
+      skipped: this.skipped.size ? [...this.skipped] : undefined,
     };
     await call('checkpoint_save', { json: JSON.stringify(cp) }).catch(() => {});
   }

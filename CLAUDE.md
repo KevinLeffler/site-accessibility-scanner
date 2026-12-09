@@ -26,6 +26,9 @@ Commits use the GitHub no-reply email, never a business email.
 
 - `vite build` alone wipes `dist/engine.js` -- always `npm run build`.
 - `Start-Process -ArgumentList` does not quote paths with spaces.
+- A new Tauri command goes in THREE places: `generate_handler!` in `main.rs`, the list in
+  `src-tauri/build.rs`, and `allow-<name-with-dashes>` in `src-tauri/capabilities/default.json`.
+  Miss one and the app refuses the command when it runs (only the main window may call commands).
 - Never use port 8765 (taken on the maintainer's machine). Tests use 8800+.
 - Desktop tests run in their own data folder so they never touch the maintainer's real
   reports or a running scan.

@@ -3,6 +3,7 @@ import type { Report, Severity } from '../shared/types';
 import { CATEGORY_INFO } from '../shared/types';
 import { groupProblems, overallScore, scoreCategories, siteName, type Problem } from '../shared/report';
 import { toMarkdown } from '../shared/markdown';
+import { mailText, vendorMails, VENDOR_RULES } from '../shared/vendor';
 import { listReports, loadReport } from '../scan/store';
 import { dictionaryBlock, parseDictionary } from '../shared/dictionary';
 import { addSiteWords, onSiteWords, removeSiteWord, siteKey, siteWords, spellWord } from '../scan/sitewords';
@@ -39,6 +40,7 @@ export function ProblemRow({ p, report }: { p: Problem; report: Report }) {
             )}
             {p.commonlyCited && <span className="tag tag-legal">Often in ADA letters</span>}
             {shared && <span className="tag">In a shared template</span>}
+            {VENDOR_RULES.has(p.rule) && <span className="tag tag-vendor">Another company's code</span>}
           </span>
         </span>
         <span className="cnt">{p.elements.length.toLocaleString()} element{p.elements.length === 1 ? '' : 's'} on {p.pages.length.toLocaleString()} page{p.pages.length === 1 ? '' : 's'}</span>
@@ -67,6 +69,7 @@ export function ProblemRow({ p, report }: { p: Problem; report: Report }) {
             </div>
           </div>
           {p.rule === 'use-spelling' && <SpellingWords p={p} report={report} />}
+          {VENDOR_RULES.has(p.rule) && <VendorEmails p={p} report={report} />}
           <h4>Where ({p.elements.length.toLocaleString()} distinct element{p.elements.length === 1 ? '' : 's'})</h4>
           {p.elements.slice(0, more).map((el, i) => (
             <div className="where" key={i}>
@@ -95,6 +98,32 @@ export function ProblemRow({ p, report }: { p: Problem; report: Report }) {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** This finding is in another company's part of the page: an email to each company, ready to copy. */
+function VendorEmails({ p, report }: { p: Problem; report: Report }) {
+  const mails = useMemo(() => vendorMails(p, report), [p, report]);
+  if (!mails.length) return null;
+  return (
+    <div className="vendor-mails">
+      <h4>Ready-made email{mails.length === 1 ? '' : 's'} for the other compan{mails.length === 1 ? 'y' : 'ies'}</h4>
+      <p className="muted">This part is not your code, so you cannot fix it yourself. Copy the email, paste it into your mail program, and add the company's address (look for Contact or Support on their website). Put your name at the end. If the name below is only a download network (a CDN) for a well-known code library, write to the people who make the library instead.</p>
+      <ul className="vendor-list">
+        {mails.map((m) => (
+          <li key={m.host}>
+            <div className="row">
+              <span className="grow"><b>{m.host}</b> <span className="muted">{m.about}</span></span>
+              <CopyButton text={mailText(m)} label="Copy email" done="Email copied. Paste it into your mail program." className="btn btn-sm" />
+            </div>
+            <details>
+              <summary>Read the email<span className="sr-only"> for {m.host}</span></summary>
+              <pre>{mailText(m)}</pre>
+            </details>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

@@ -39,6 +39,7 @@ The first time you open it:
 - Includes **sub-sites** such as `shop.example.com` (can be switched off).
 - Checks pages shown inside a **frame**, and pages that are empty until their **scripts** run.
 - Checks **pages behind a login** (desktop app): sign in once in a separate window, and the scan sees what a signed-in visitor sees. You type the password into the website itself; the app never sees or saves it. A signed-in scan leaves out links that look like Sign out, Delete or Cancel, tells you which, and waits for you if the site signs it out. Use a plain visitor account, not an admin account.
+- **Other companies' code** is reported apart from yours. A style file loaded from another website is checked for mistakes, labelled, and kept out of the score, because you cannot fix it. A booking form, chat box or map in a frame is listed. For each company the report has a ready-made email to copy and send.
 - A scan that could not check any page says so. It never shows a score.
 
 ![A scan in progress, with pause and stop](docs/screenshots/scanning.png)

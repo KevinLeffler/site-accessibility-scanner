@@ -5,6 +5,9 @@
 // through the app's sign-in window, and scans. The sign-in name and password are made
 // up fresh on every run and exist only in this process.
 //
+// THIS CHECK OPENS THE APP ON SCREEN, several times, for a few minutes, and each window
+// comes to the front. Ask the person at the computer before you run it, and run it once.
+//
 // Build the test copy first:  npx tauri build --debug --no-bundle
 // Then:                       node test/signin-check.mjs
 import { spawn, execFileSync } from 'node:child_process';
@@ -29,7 +32,9 @@ if (!existsSync(exe)) {
 const USER = 'member-' + randomBytes(4).toString('hex') + '@example.com';
 const PASS = randomBytes(12).toString('base64url');
 const sessions = new Set();
-const hits = { logout: 0, delete: 0, token: 0, cancel: 0 };
+const hits = { logout: 0, delete: 0, token: 0, cancel: 0, bye: 0 };
+/** When set, My account also links a sign-out address that nothing in its name gives away. */
+let byeLink = false;
 /** Member pages served to a signed-in visitor, by path. */
 const served = new Map();
 /** When set, the site signs everyone out after this many more member pages. */
@@ -70,8 +75,14 @@ await serve(SITE_PORT, (req, res) => {
     if (p.startsWith('/account/delete')) hits.delete++;
     if (url.searchParams.has('token')) hits.token++;
     if (p === '/account/m1') hits.cancel++;
+    if (p === '/account/bye') hits.bye++;
     const me = sid(req);
-    if (!me) return to('/login');
+    // Like most sites: strangers go to the sign-in page, with a note of where they wanted to go.
+    if (!me) return to('/login?next=' + encodeURIComponent(p));
+    if (p === '/account/bye') {
+      sessions.delete(me);
+      return to('/');
+    }
     if (p === '/account/logout') {
       sessions.delete(me);
       return to('/');
@@ -81,6 +92,7 @@ await serve(SITE_PORT, (req, res) => {
     if (p === '/account')
       return html(200, page('My account', memberNav + '<p>Member number 5550100.</p><p><img src="/card.png"></p>'
         + '<p><a href="/account/delete/7">Delete address</a> <a href="/account/export?token=abc123">Export my data</a> <a href="/account/m1">Cancel membership</a></p>'
+        + (byeLink ? '<p><a href="/account/bye">Leave now</a></p>' : '')
         + (url.searchParams.has('many') || endSessionAfter >= 0 ? '<ul>' + Array.from({ length: MANY }, (_, i) => `<li><a href="/account/p/${i + 1}">Climb log ${i + 1}</a></li>`).join('') + '</ul>' : '')));
     if (p === '/account/orders') return html(200, page('My orders', memberNav + '<p>Order 1001: one chalk bag.</p>'));
     if (p === '/account/settings') return html(200, page('Settings', memberNav + '<p>Email me the newsletter.</p>'));
@@ -257,6 +269,37 @@ try {
   const logs = Array.from({ length: MANY }, (_, i) => '/account/p/' + (i + 1));
   want(logs.every((p) => paths(r).includes(p)), 'every member page is in the report, also the ones asked for while signed out', logs.filter((p) => !paths(r).includes(p)));
   want(Object.values(hits).every((n) => n === 0), 'still nothing that "does something" was opened', hits);
+
+  // 6b. A sign-out link the scan cannot know by its name ("Leave now" -> /account/bye). The scan
+  //     must not go round for ever: it finds out which address signs it out, and leaves it alone.
+  await openAndSignIn();
+  await main.click('.signin-steps button:has-text("Done")');
+  await main.waitForSelector(SAID);
+  Object.keys(hits).forEach((k) => (hits[k] = 0));
+  byeLink = true;
+  endSessionAfter = 0; // My account lists the 30 climb logs again
+  await scanSite();
+  let pauses = 0;
+  for (; pauses < 4; pauses++) {
+    const paused = await Promise.race([
+      main.waitForSelector('.scanbar-note[role="alert"]', { timeout: 120000 }).then(() => true, () => false),
+      main.waitForFunction(() => location.hash.startsWith('#/report/'), null, { timeout: 120000 }).then(() => false, () => false),
+    ]);
+    if (!paused) break;
+    await openAndSignIn();
+    await main.click('.signin-steps button:has-text("Done")');
+    await main.waitForSelector(SAID);
+    await main.evaluate(() => { location.hash = '#/scan'; });
+    await main.click('button:has-text("Resume")');
+    await main.waitForSelector('.scanbar-note[role="alert"]', { state: 'detached', timeout: 20000 }).catch(() => {});
+  }
+  r = await report();
+  byeLink = false;
+  endSessionAfter = -1;
+  want(pauses === 2 && hits.bye === 2, 'an unknown sign-out link: the scan asks for a new sign-in twice, then leaves that link alone', { pauses, bye: hits.bye });
+  want((r.notes ?? []).some((n) => n.includes('signed the scan out when it was opened') && n.includes('/account/bye')), 'the report names the address that signs out', r.notes);
+  want(logs.every((p) => paths(r).includes(p)), 'and every member page is still in the report', logs.filter((p) => !paths(r).includes(p)));
+  want(!paths(r).some((p) => p.startsWith('/login?next=')), 'copies of the sign-in page are not in the report', paths(r).filter((p) => p.startsWith('/login')));
 
   // 7. Closing the sign-in window with its X means Done.
   await openAndSignIn();

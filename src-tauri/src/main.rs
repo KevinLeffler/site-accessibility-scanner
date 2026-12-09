@@ -318,7 +318,8 @@ fn main() {
             signin::signin_cancel,
             signin::signin_list,
             signin::signin_forget,
-            signin::signin_use
+            signin::signin_use,
+            signin::signin_shown
         ])
         .run(tauri::generate_context!())
         .expect("error while running Site Accessibility Scanner");

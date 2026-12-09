@@ -17,6 +17,10 @@ const RESULT: Record<SignInOutcome['result'], { tone: string; text: string }> = 
     tone: ' bad',
     text: 'Not saved. The scan could not get to that page, even with your sign-in. Open the sign-in window again, go to a plain signed-in page (such as My account), then press Done. A few sites keep the sign-in in a way the scan cannot use.',
   },
+  elsewhere: {
+    tone: ' bad',
+    text: 'Not saved. The window was showing a different website than the one you asked for. Open the sign-in window again, sign in, stay on your own website, then press Done.',
+  },
   nocookies: { tone: ' bad', text: 'Not saved. The site gave the window nothing to remember you by, so there is no sign-in to keep.' },
 };
 
@@ -42,6 +46,8 @@ export function SignInPanel({ settings, onChange }: { settings: ScanSettings; on
 
   useEffect(() => {
     void refresh();
+    // The window may still be open from before this screen was left.
+    void call<boolean>('signin_shown').then(setOpen, () => {});
     // Closing the sign-in window with its X means the same as Done.
     const off = listen<SignInOutcome | null>('signin-closed', (e) => took(e.payload));
     return () => void off.then((f) => f());

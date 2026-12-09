@@ -3,9 +3,11 @@
 //!
 //! What keeps this safe:
 //! - The password is typed into the website itself. Nothing here reads the page.
-//! - The window shows a website, so it gets none of the app's commands: Tauri
-//!   refuses every command that comes from an address that is not the app's own,
-//!   and no capability names these windows.
+//! - The window shows a website, so it gets none of the app's commands. Tauri
+//!   refuses every command that comes from an address that is not the app's own.
+//!   And every command needs a permission that only the app's own window has
+//!   (build.rs, capabilities/default.json), so the app's own page shown in a
+//!   frame inside this window gets none either.
 //! - Its cookies live in their own browser profile, apart from the app's own
 //!   window and from the frame that checks pages. Only the cookies of the one
 //!   site being scanned are copied to the downloader, and only for that scan.
@@ -39,6 +41,9 @@ pub struct Saved {
     pub at: u64,
     /// Only a signed-in visitor gets `page`, so the app can tell when the sign-in ends.
     pub proven: bool,
+    /// Where a visitor who is not signed in ends up when asking for `page` (the sign-in page).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate: Option<String>,
 }
 
 /// What pressing Done (or closing the window) led to.
@@ -47,7 +52,8 @@ pub struct Saved {
 pub struct Outcome {
     /// "proven": saved, and the app can tell when it ends. "unsure": saved, but the page
     /// looks the same to everyone. "failed": the downloader cannot reach the page even with
-    /// the cookies. "nocookies": the site gave the window nothing to remember it by.
+    /// the cookies. "elsewhere": the window was on another website than the one asked for.
+    /// "nocookies": the site gave the window nothing to remember it by.
     pub result: &'static str,
     pub saved: Option<Saved>,
 }
@@ -73,7 +79,10 @@ fn web(url: &str) -> Result<Url, String> {
 /// The sign-in window may only show websites: never the app's own pages, files or scripts-as-addresses.
 fn may_show(u: &Url) -> bool {
     match u.scheme() {
-        "http" | "https" => !matches!(u.host_str(), Some("tauri.localhost" | "ipc.localhost" | "asset.localhost")),
+        "http" | "https" => {
+            let host = u.host_str().unwrap_or("").trim_end_matches('.').to_ascii_lowercase();
+            !["tauri.localhost", "ipc.localhost", "asset.localhost"].iter().any(|own| host == *own || host.ends_with(&format!(".{own}")))
+        }
         "about" => true,
         _ => false,
     }
@@ -87,31 +96,48 @@ fn store(app: &AppHandle, list: &[Saved]) -> Result<(), String> {
     app.state::<App>().store.write(FILE, &serde_json::to_string_pretty(list).map_err(|e| e.to_string())?)
 }
 
-/// The cookies that belong to these sites, as lines the downloader can take.
-fn lines(cookies: &[Cookie<'static>], hosts: &[String]) -> Vec<net::CookieLine> {
-    let mut out = Vec::new();
-    for c in cookies {
-        let Some(domain) = c.domain() else { continue };
-        let plain = domain.trim_start_matches('.').to_ascii_lowercase();
-        if plain.is_empty() || !hosts.iter().any(|h| related(&bare(&plain), h)) {
-            continue;
+/// The cookies of these sites, as lines the downloader can take.
+///
+/// The cookie list does not say whether a cookie is for one site name only or also for its
+/// sub-sites (the leading dot that marks it is hidden). So the browser itself is asked:
+/// would you send this cookie to a made-up sub-site? Only then is it handed on as shared.
+///
+/// Reading cookies waits on the window's own thread, so this runs on a worker thread.
+async fn site_lines(win: &WebviewWindow, hosts: &[String]) -> Result<Vec<net::CookieLine>, String> {
+    let w = win.clone();
+    let hosts = hosts.to_vec();
+    let work = move || -> Result<Vec<net::CookieLine>, String> {
+        let mut out = Vec::new();
+        for c in w.cookies().map_err(|e| e.to_string())? {
+            let Some(domain) = c.domain() else { continue };
+            let plain = domain.trim_start_matches('.').to_ascii_lowercase();
+            if plain.is_empty() || !hosts.iter().any(|h| related(&bare(&plain), h)) {
+                continue;
+            }
+            // The address only says which site the cookie is for. https lets "Secure" cookies in too.
+            let Ok(url) = Url::parse(&format!("https://{plain}/")) else { continue };
+            let path = c.path().filter(|p| p.starts_with('/')).unwrap_or("/");
+            // An IP address has no sub-sites: the made-up name does not parse, so it stays unshared.
+            let shared = Url::parse(&format!("https://sitescan-probe.{plain}{path}"))
+                .ok()
+                .filter(|u| u.host_str().is_some_and(|h| h.starts_with("sitescan-probe.")))
+                .and_then(|u| w.cookies_for_url(u).ok())
+                .is_some_and(|sent| sent.iter().any(|x| x.name() == c.name() && x.value() == c.value()));
+            let mut line = format!("{}={}; Path={}", c.name(), c.value(), path);
+            if shared {
+                line.push_str(&format!("; Domain={plain}"));
+            }
+            if c.secure().unwrap_or(false) {
+                line.push_str("; Secure");
+            }
+            if c.http_only().unwrap_or(false) {
+                line.push_str("; HttpOnly");
+            }
+            out.push((line, url));
         }
-        // The address only says which site the cookie is for. https lets "Secure" cookies in too.
-        let Ok(url) = Url::parse(&format!("https://{plain}/")) else { continue };
-        let mut line = format!("{}={}; Path={}", c.name(), c.value(), c.path().unwrap_or("/"));
-        // A leading dot means the cookie is also for sub-sites; without it, for that one name only.
-        if domain.starts_with('.') {
-            line.push_str(&format!("; Domain={plain}"));
-        }
-        if c.secure().unwrap_or(false) {
-            line.push_str("; Secure");
-        }
-        if c.http_only().unwrap_or(false) {
-            line.push_str("; HttpOnly");
-        }
-        out.push((line, url));
-    }
-    out
+        Ok(out)
+    };
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|e| e.to_string())?
 }
 
 fn base<'a>(app: &'a AppHandle, label: &str, url: Url) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
@@ -133,10 +159,10 @@ fn put_away(win: &WebviewWindow) {
     let _ = win.navigate(blank());
 }
 
-/// Every cookie in the sign-in profile. Uses the sign-in window if there is one (shown or
-/// put away). After a restart there is none yet: then a window nobody sees is opened on an
-/// empty page and closed again, which finds the cookies the site asked to be kept.
-async fn profile_cookies(app: &AppHandle) -> Result<Vec<Cookie<'static>>, String> {
+/// The cookies the sign-in profile holds for these sites. Uses the sign-in window if there
+/// is one (shown or put away). After a restart there is none yet: then a window nobody sees
+/// is opened on an empty page and closed again, which finds the cookies the site asked to be kept.
+async fn profile_lines(app: &AppHandle, hosts: &[String]) -> Result<Vec<net::CookieLine>, String> {
     let state = app.state::<App>();
     let _one_at_a_time = state.signin_lock.lock().await;
     let (win, temp) = match app.get_webview_window(WINDOW) {
@@ -146,22 +172,39 @@ async fn profile_cookies(app: &AppHandle) -> Result<Vec<Cookie<'static>>, String
             (w, true)
         }
     };
-    let out = read_cookies(&win).await;
+    let out = site_lines(&win, hosts).await;
     if temp {
         let _ = win.destroy();
     }
     out
 }
 
-/// Reading cookies waits on the window's own thread, so it must not run on that thread.
+/// Every cookie of the profile, whatever site it is for (used to remove them one by one).
 async fn read_cookies(win: &WebviewWindow) -> Result<Vec<Cookie<'static>>, String> {
     let w = win.clone();
     tauri::async_runtime::spawn_blocking(move || w.cookies().map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
 }
 
+/// The same page: same site, same path, and the same part after "?" (some sites tell
+/// their pages apart only there).
 fn same_page(a: &str, b: &Url) -> bool {
     let Ok(a) = Url::parse(a) else { return false };
-    bare(a.host_str().unwrap_or("")) == bare(b.host_str().unwrap_or("")) && a.path().trim_end_matches('/') == b.path().trim_end_matches('/')
+    bare(a.host_str().unwrap_or("")) == bare(b.host_str().unwrap_or("")) && a.path().trim_end_matches('/') == b.path().trim_end_matches('/') && a.query().unwrap_or("") == b.query().unwrap_or("")
+}
+
+/// The address to keep and to ask for again later: never the part after "#", and not the
+/// part after "?" when it looks like it carries a secret (a session or a one-time code).
+fn keepable(page: &Url) -> Url {
+    let mut u = page.clone();
+    u.set_fragment(None);
+    let secret = u.query_pairs().any(|(k, _)| {
+        let k = k.to_ascii_lowercase();
+        ["token", "session", "sid", "auth", "key", "code", "ticket", "nonce", "sig", "secret", "pass"].iter().any(|w| k.contains(w))
+    });
+    if secret {
+        u.set_query(None);
+    }
+    u
 }
 
 /// The sign-in window, if the person can see it right now.
@@ -170,36 +213,45 @@ fn shown(app: &AppHandle) -> Option<WebviewWindow> {
 }
 
 /// Saves the sign-in the window holds right now, then puts the window away.
+/// An earlier sign-in for the site is only replaced when the new one is saved.
 async fn finish(app: &AppHandle) -> Result<Outcome, String> {
     let win = shown(app).ok_or("The sign-in window is not open.")?;
-    let page = win.url().map_err(|e| e.to_string())?;
+    let shown_page = win.url().map_err(|e| e.to_string())?;
     let typed = app.state::<App>().signin_for.lock().unwrap().take();
-    let all = read_cookies(&win).await;
-    put_away(&win);
-    let all = all?;
+    let page_host = shown_page.host_str().map(bare).unwrap_or_default();
+    let web_page = matches!(shown_page.scheme(), "http" | "https") && !page_host.is_empty();
+    // The sign-in is for the site that was asked for. Pressing Done on some other website
+    // must not hand that website's cookies to scans of this one.
+    let elsewhere = typed.as_ref().is_some_and(|t| !related(t, &page_host));
     let mut hosts: Vec<String> = Vec::new();
-    for h in [page.host_str().map(bare), typed].into_iter().flatten() {
+    for h in [Some(page_host), typed].into_iter().flatten() {
         if !h.is_empty() && !hosts.contains(&h) {
             hosts.push(h);
         }
     }
-    let mut list = load(app);
-    list.retain(|s| !s.hosts.iter().any(|h| hosts.contains(h)));
-    let mine = lines(&all, &hosts);
-    if !matches!(page.scheme(), "http" | "https") || mine.is_empty() {
-        store(app, &list)?;
+    let mine = if web_page && !elsewhere { site_lines(&win, &hosts).await } else { Ok(Vec::new()) };
+    put_away(&win);
+    let mine = mine?;
+    if web_page && elsewhere {
+        return Ok(Outcome { result: "elsewhere", saved: None });
+    }
+    if !web_page || mine.is_empty() {
         return Ok(Outcome { result: "nocookies", saved: None });
     }
+    let page = keepable(&shown_page);
     // Ask for the page twice: as the signed-in visitor, and as a stranger.
     let got = |r: &Option<(u16, String)>| matches!(r, Some((s, u)) if (200..300).contains(s) && same_page(u, &page));
-    let with = net::Net::look(page.as_str(), &mine).await;
-    if !got(&with) {
-        store(app, &list)?;
+    if !got(&net::Net::look(page.as_str(), &mine).await) {
         return Ok(Outcome { result: "failed", saved: None });
     }
-    let proven = !got(&net::Net::look(page.as_str(), &[]).await);
+    // No answer for the stranger proves nothing: only a real answer that is another page does.
+    let stranger = net::Net::look(page.as_str(), &[]).await;
+    let proven = stranger.is_some() && !got(&stranger);
+    let gate = stranger.filter(|_| proven).and_then(|(_, u)| Url::parse(&u).ok()).map(|u| keepable(&u).to_string());
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let saved = Saved { hosts, page: page.to_string(), at, proven };
+    let saved = Saved { hosts: hosts.clone(), page: page.to_string(), at, proven, gate };
+    let mut list = load(app);
+    list.retain(|s| !s.hosts.iter().any(|h| hosts.contains(h)));
     list.push(saved.clone());
     store(app, &list)?;
     Ok(Outcome { result: if proven { "proven" } else { "unsure" }, saved: Some(saved) })
@@ -256,6 +308,12 @@ pub async fn signin_cancel(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Is the sign-in window on screen right now?
+#[tauri::command]
+pub fn signin_shown(app: AppHandle) -> bool {
+    shown(&app).is_some()
+}
+
 /// The saved sign-ins (site names and dates only).
 #[tauri::command]
 pub fn signin_list(app: AppHandle) -> Vec<Saved> {
@@ -297,7 +355,7 @@ pub async fn signin_use(app: AppHandle, url: Option<String>) -> Result<Option<Sa
     let Some(url) = url else { return Ok(None) };
     let host = bare(web(&url)?.host_str().unwrap_or_default());
     let Some(saved) = load(&app).into_iter().find(|s| s.hosts.iter().any(|h| related(&host, h))) else { return Ok(None) };
-    let mine = lines(&profile_cookies(&app).await?, &saved.hosts);
+    let mine = profile_lines(&app, &saved.hosts).await?;
     if mine.is_empty() {
         return Ok(None);
     }

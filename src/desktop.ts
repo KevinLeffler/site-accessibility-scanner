@@ -62,10 +62,12 @@ export interface SavedSignIn {
   at: number;
   /** Only a signed-in visitor gets `page`, so the app can tell when the sign-in ends. */
   proven: boolean;
+  /** Where a visitor who is not signed in ends up when asking for `page` (the sign-in page). */
+  gate?: string | null;
 }
 
 export interface SignInOutcome {
-  result: 'proven' | 'unsure' | 'failed' | 'nocookies';
+  result: 'proven' | 'unsure' | 'failed' | 'elsewhere' | 'nocookies';
   saved?: SavedSignIn | null;
 }
 

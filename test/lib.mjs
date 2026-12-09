@@ -86,7 +86,7 @@ async function scanDesktop(address, settings, timeout) {
  * Runs one scan in a fresh browser profile and returns the saved report (unpacked)
  * plus what the report screen says. `settings` are merged over the app's defaults.
  */
-export async function scan(appPort, address, settings = {}, { timeout = 180000 } = {}) {
+export async function scan(appPort, address, settings = {}, { timeout = 180000, after } = {}) {
   // SITESCAN_CDP=http://127.0.0.1:9333 drives a running test copy of the desktop app instead.
   if (process.env.SITESCAN_CDP) return scanDesktop(address, settings, timeout);
   browser ??= await chromium.launch();
@@ -111,7 +111,8 @@ export async function scan(appPort, address, settings = {}, { timeout = 180000 }
       const pages = p.pages.map((pg) => ({ ...pg, issues: pg.issues.map(([ri, severity, ns]) => ({ ...p.rules[ri], severity, nodes: ns.map((n) => p.nodes[n]) })) }));
       return { report: { ...p, pages }, screen: (document.querySelector('main') ?? document.body).innerText.replace(/\s+/g, ' ') };
     });
-    return { ...out, errors };
+    // `after(page)` may look at the report screen while it is still open (browser runs only).
+    return { ...out, errors, extra: after ? await after(page) : undefined };
   } finally {
     await ctx.close();
   }

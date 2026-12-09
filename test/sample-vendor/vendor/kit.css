@@ -1,0 +1,7 @@
+/* A style kit from another company. Three mistakes, and two things that are choices. */
+.kit-card { border: 1px solid #cccccc; paddding: 12px; }
+.kit-title { font-weight: heavy; }
+.kit-row..wide { display: flex; }
+.kit-shadow { -webkit-box-shadow: 0 1px 2px #00000033; }
+.kit-glass { backdrop-filter: blur(4px); }
+.kit-old { *zoom: 1; _height: 1px; filter: alpha(opacity=50); cursor: hand; behavior: url(x.htc); }

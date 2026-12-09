@@ -55,6 +55,8 @@ export interface Sheet {
   /** Address of the .css file. */
   href: string;
   text: string;
+  /** The file comes from another website, so it is another company's code. */
+  other?: boolean;
 }
 
 /** HTML rules on the raw page source. */
@@ -142,11 +144,24 @@ export function htmlChecks(html: string): Issue[] {
 export function sheetChecks(sheet: Sheet): Issue[] {
   const found: Record<string, IssueNode[]> = {};
   for (const [rule, n] of cssFindings(sheet.text, { where: sheet.href, lineOffset: 0, inHtml: false })) {
-    const list = (found[rule] ??= []);
-    if (list.length < MAX) list.push(n);
+    // Another company's file: one finding of its own kind, mistakes only. Old-browser prefixes
+    // and newer features are that company's choices, not mistakes to write to them about.
+    if (sheet.other && (!OTHER_COMPANY_RULES.has(rule) || OLD_BROWSER_TRICK.test(n.html) || /old browser hack/.test(n.note ?? ''))) continue;
+    const list = (found[sheet.other ? 'std-css-other-company' : rule] ??= []);
+    if (list.length < (sheet.other ? MAX_OTHER : MAX)) list.push(n);
   }
   return Object.entries(found).map(([rule, ns]) => ruleIssue(rule, ns));
 }
+
+const OTHER_COMPANY_RULES = new Set(['std-css-parse-error', 'std-css-charset-misplaced', 'std-css-invalid-selector', 'std-css-invalid-value', 'std-css-unknown-property']);
+/**
+ * Lines written on purpose for browsers of long ago ("*zoom: 1", "filter: alpha(opacity=50)",
+ * "cursor: hand"). In our own files they are worth a look; in a library they are not a mistake
+ * to write to its makers about.
+ */
+const OLD_BROWSER_TRICK = /(?:^|[;{\s])[*_][a-z-]+\s*:|\bfilter\s*:\s*(?:alpha|progid)|(?:^|[;{\s])(?:behavior|zoom|scrollbar-[a-z0-9-]+|-ms-[a-z-]+|-moz-[a-z-]+|-o-[a-z-]+|-webkit-[a-z-]+)\s*:|expression\(|cursor\s*:\s*hand\b|\\9|:\s*-(?:ms|moz|o|webkit)-/i;
+/** Most mistakes kept for one style file of another company. */
+const MAX_OTHER = 15;
 
 // ---------------- CSS ----------------
 

@@ -277,3 +277,12 @@ table.data td.url { max-width: 460px; overflow: hidden; text-overflow: ellipsis;
 
 .disclaimer { margin: 28px 0 8px; padding: 10px 14px; border-left: 3px solid var(--line); color: var(--muted); font-size: 0.84rem; line-height: 1.5; }
 @media print { .disclaimer { color: #333; } }
+
+/* Report: ready-made emails for other companies */
+.vendor-mails { margin: 6px 0 16px; }
+.vendor-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.vendor-list li { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg-2); }
+.vendor-list details { margin-top: 6px; }
+.vendor-list summary { cursor: pointer; color: var(--accent); width: fit-content; }
+.vendor-list pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 0; font-size: 0.85rem; }
+.tag-vendor { color: #c9d6ff; border-color: rgba(140, 165, 255, 0.4); }

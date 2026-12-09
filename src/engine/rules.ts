@@ -611,6 +611,13 @@ export const RULES: Record<string, RuleMeta> = {
     fix: 'Add the standard property after the prefixed one (e.g. justify-content after -webkit-justify-content), or remove the prefixed one if it is no longer needed.',
     standards: ['CSS standard'],
   },
+  'std-css-other-company': {
+    category: 'standards', severity: 'minor', kind: 'review',
+    title: 'Code mistakes in a style file from another company',
+    why: 'This style file is loaded from another website (a font service, a booking tool, a code library), so it is not your code. A mistake makes browsers skip that bit of style. It does not count against your score, because you cannot fix that file yourself.',
+    fix: 'Do not edit the file. If you picked the version, move to the newest one. Or tell the company: the report has a ready-made email for each one. If the file is really yours (some site builders keep your own style files on another address), fix it there.',
+    standards: ['CSS standard'],
+  },
 
   // ---- Usability / readability ----
   'use-underline-not-link': {

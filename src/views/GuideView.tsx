@@ -118,7 +118,7 @@ export function GuideView() {
         <li>Videos have captions that are correct. The scan lists the players it finds, but cannot watch them.</li>
         <li>PDFs read in the right order. The scan checks that a PDF has tags, a language, a title and real text, not that the tags are right.</li>
         <li>Send each form with a mistake in it. Is every error explained in words, next to its field? The scan never sends a form.</li>
-        <li>Booking forms, chat boxes, maps and other tools that come from another company. The scan lists them, but cannot look inside them.</li>
+        <li>Booking forms, chat boxes, maps and other tools that come from another company. The scan lists them, but cannot look inside them. The report has a ready-made email that asks the company for its accessibility report.</li>
         <li>Pages behind a login, unless you sign in first under <a href="#/options">Scan options</a> (desktop app). Without that, the scan only sees what a signed-out visitor sees. Signed in, it leaves out links that look like Sign out, Delete or Cancel, so check those pages by hand.</li>
         <li>Try a screen reader: NVDA (free, Windows) or VoiceOver (built into Mac and iPhone).</li>
       </ul>
