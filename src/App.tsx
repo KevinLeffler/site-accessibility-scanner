@@ -199,7 +199,7 @@ function Sidebar({ top }: { top: string; reportId?: string }) {
           <>
             <span className="pill"><span className="dot" aria-hidden="true" /> Free and open source</span>
             <a className="support-link" href={supportUrl} target="_blank" rel="noreferrer">
-              Like it? Buy me a coffee<span className="sr-only"> (opens in your browser)</span>
+              <img src="./ko-fi-button.svg" width={223} height={30} alt="Support me on Ko-fi (opens in your browser)" />
             </a>
           </>
         )}
