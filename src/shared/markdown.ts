@@ -11,6 +11,21 @@ export interface FixPlanOptions {
   maxExamples?: number;
 }
 
+/** The WCAG level the owner aims for. AA unless they picked A or AAA. */
+function targetLevel(report: Report): 'A' | 'AA' | 'AAA' {
+  const l = report.settings.wcagLevel;
+  return l === 'A' || l === 'AAA' ? l : 'AA';
+}
+
+const LEVEL_RANK = { A: 1, AA: 2, AAA: 3 } as const;
+
+/** How one problem relates to the owner's target, for the agent. */
+function levelNote(level: 'A' | 'AA' | 'AAA' | undefined, category: Category, target: 'A' | 'AA' | 'AAA'): string {
+  if (!level) return category === 'accessibility' ? 'Best practice (not a WCAG requirement): optional. Fixes visitors cannot see are fine; ask before anything visible' : 'Not a WCAG requirement';
+  if (LEVEL_RANK[level] > LEVEL_RANK[target]) return `WCAG ${level}: above the owner's target (${target}), optional. Do not change anything for it without the owner's yes`;
+  return `WCAG ${level}: part of the owner's target (${target})`;
+}
+
 /** The file name we tell people (and agents) to use. */
 export const FIX_PLAN_FILE = 'ACCESSIBILITY-FIXES.md';
 
@@ -20,7 +35,8 @@ export function agentPrompt(report: Report): string {
     `Read ${FIX_PLAN_FILE} in this project. It is an automated scan of ${siteName(report)} for accessibility (${standardText(report.settings)} / ADA) and general website problems.`,
     'Fix the issues in the order listed, starting with "Critical" and "High".',
     'For each issue, find the template, component or source file that produces the HTML shown (the pages may be built from shared layouts, so fix the shared source once instead of the generated output).',
-    'Ask me before making any change a visitor could see (colours, sizes, layout, wording, images, new or removed content). Tell me what you want to change and why, and wait for my yes. Changes visitors cannot see (labels, alt text for screen readers, ARIA, page language, code fixes) you can make without asking.',
+    `My target is WCAG level ${targetLevel(report)}. Each issue in the file says its WCAG level (A, AA, AAA or best practice). A is the minimum, AA is the usual legal target (ADA settlements and US rules use WCAG 2.1 AA), AAA is extra and optional. Do not fix anything above my target unless I say yes. Best practices are optional: fine to fix if visitors cannot see the change.`,
+    'Ask me before making any change a visitor could see (colours, sizes, spacing, layout, wording, images, new or removed content). First give me one list of the visible changes you want to make, grouped by WCAG level, each with the old and new value (for example "link colour #8a8a8a -> #6b6b6b, AA contrast, 4.5:1 needed") and where it appears. Then stop and wait for my answer. Changes visitors cannot see (labels, alt text, ARIA, page language, code fixes) you can make without asking.',
     'Do not delete content to make an error go away.',
     'When done, give me a short list of what you changed, and anything you could not fix or that needs my decision (alt text wording, PDFs, captions).',
   ].join('\n');
@@ -50,14 +66,26 @@ export function toMarkdown(report: Report, opts: FixPlanOptions = {}): string {
   L.push('');
   L.push('You are fixing the source code of the website described below.');
   L.push('');
-  L.push('1. Work top to bottom. Issues are sorted by priority: **Critical**, **High**, **Medium**, **Low**.');
+  const target = targetLevel(report);
+  L.push(`1. Work top to bottom. Issues are sorted by priority: **Critical**, **High**, **Medium**, **Low**. The owner's target is **WCAG level ${target}** (see **WCAG levels** below): each issue says its level.`);
   L.push('2. Each issue lists distinct elements: a CSS selector, an HTML snippet and the pages it is on. Use them to find the template, component or file that produces that HTML. Many sites build pages from shared layouts (header, footer, product card): fix the shared source once.');
   L.push('3. Fix the cause, not the symptom. Do not hide elements, delete content or add `aria-hidden` just to silence a check.');
-  L.push('4. **Ask the owner before any change a visitor could see** (colours, font sizes, spacing, layout, wording, images, adding or removing content). Say what you want to change and why, then wait for a yes. Changes visitors cannot see (form labels, alt text, ARIA, page language, code and link fixes) can be made without asking. Prefer the smallest change that meets the standard.');
+  L.push('4. **Ask the owner before any change a visitor could see** (colours, font sizes, spacing, layout, wording, images, adding or removing content). Before you change anything visible, give the owner ONE list of every visible change you propose, grouped by WCAG level (A, AA, AAA, best practice), each with the old value, the new value, the reason (for example "link colour #8a8a8a -> #6b6b6b: AA contrast needs 4.5:1, now 3.2:1") and where it appears. Then stop and wait. Make only the changes the owner approves. Changes visitors cannot see (form labels, alt text, ARIA, page language, code and link fixes) can be made without asking. Prefer the smallest change that meets the target level, not a higher one.');
   L.push('5. For alt text, describe what the image shows or does. If an image is only decoration, use `alt=""`. If you cannot tell what an image shows, write a TODO and list it for the owner.');
   L.push('6. Items under **Needs a human check** cannot be confirmed by a tool. Make a sensible fix where possible and list the rest for the owner.');
   L.push('7. When finished, summarise what you changed and what is left. The owner will re-scan to confirm.');
   if (reviews.some((p) => p.rule === 'use-spelling')) L.push('8. Spelling: see the **Spelling** section near the end. Typo fixes change what visitors read, so list the real typos and ask the owner before fixing them; hand correct words back to the owner in the dictionary block it describes.');
+  L.push('');
+  L.push('## WCAG levels');
+  L.push('');
+  L.push('WCAG has three levels. Each one includes the one before it.');
+  L.push('');
+  L.push('- **A**: the minimum. Without it, some people cannot use the site at all (for example images with no text alternative, forms with no labels, things a keyboard cannot reach).');
+  L.push('- **AA**: the usual legal target. ADA demand letters, settlements and the US rules for government sites use WCAG 2.1 level AA. Example: normal text needs a contrast ratio of at least 4.5:1, large text 3:1.');
+  L.push('- **AAA**: extra. The W3C says AAA is not a requirement for whole sites, because some of it cannot be met for all content. Example: normal text needs 7:1 contrast, which often means changing brand colours.');
+  L.push('- **Best practice**: good to do, not part of WCAG.');
+  L.push('');
+  L.push(`**The owner's target for this site is level ${target}.**${target === 'AAA' ? ' The owner chose AAA, so AAA items are in scope, but still ask before each visible change, and say which changes are AAA only.' : ` Fix level A and ${target === 'AA' ? 'AA ' : ''}items. Items marked AAA are optional: list them for the owner and do not change anything for them without a yes. Best practices are optional too: fix them if visitors cannot see the change, and ask before anything visible.`}`);
   L.push('');
   L.push('## Summary');
   L.push('');
@@ -159,10 +187,11 @@ export function toMarkdown(report: Report, opts: FixPlanOptions = {}): string {
     const B: string[] = [];
     const sev = SEVERITY_INFO[p.severity].label;
     const tags = [CATEGORY_INFO[p.category].label, ...p.standards].filter(Boolean).join(' | ');
-    B.push(`### ${n}. [${sev}] ${p.title}`);
+    B.push(`### ${n}. [${sev}]${p.wcagLevel ? ` [WCAG ${p.wcagLevel}]` : ''} ${p.title}`);
     B.push('');
     B.push(`- **Rule:** \`${p.rule}\` (${p.source})${p.commonlyCited ? ' | often cited in ADA demand letters' : ''}`);
     B.push(`- **Area / standard:** ${tags}`);
+    B.push(`- **WCAG level:** ${levelNote(p.wcagLevel, p.category, targetLevel(report))}`);
     B.push(`- **Found:** ${p.elements.length} distinct element${p.elements.length === 1 ? '' : 's'} (${p.count} in total) on ${p.pages.length} page${p.pages.length === 1 ? '' : 's'}`);
     B.push(`- **Why it matters:** ${p.why}`);
     B.push(`- **How to fix:** ${p.fix}`);
