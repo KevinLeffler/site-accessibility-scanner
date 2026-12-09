@@ -50,8 +50,8 @@ export function GuideView() {
       <ul>
         <li>A shop with thousands of pages can take several hours. The bar at the top of the scan screen shows pages and links done, time so far, time left and problems found so far. Press More details to see more.</li>
         <li><b>Pause</b> any time, and <b>Resume</b> later. <b>Stop and see results</b> builds a report from what was checked so far.</li>
-        <li>Your PC will not go to sleep while a scan runs.</li>
-        <li>The scanner saves a resume point every minute or two. If the app closes, the PC restarts or the power goes out, open the app and press <b>Resume scan</b>.</li>
+        <li>Your computer will not go to sleep while a scan runs.</li>
+        <li>The scanner saves a resume point every minute or two. If the app closes, the computer restarts or the power goes out, open the app and press <b>Resume scan</b>.</li>
         <li>You can close the progress box and look at old reports; the scan keeps going (a small preview shows in the corner).</li>
         <li><b>Speed limit</b> (Scan options): Gentle, 1 request a second, is the default and safe for most shops. If the site says "too many requests", the scanner slows down by itself and tries again, instead of marking pages broken. Links to other websites have their own limit.</li>
         <li><b>Most pages to scan</b>: pick <b>Whole site (no limit)</b> to check every page, or set a number.</li>
@@ -77,7 +77,7 @@ export function GuideView() {
       </ul>
 
       <h2 id="schedule">Scheduled scans, email and chat</h2>
-      <p>On the <a href="#/schedule">Schedule</a> page, pick a site, how often and what time. Windows starts the scan for you, the PC stays awake until it ends, the report is saved, and the app closes. The same page has step-by-step setup for Gmail, Microsoft 365, Outlook.com, Yahoo, iCloud and other email, and for Slack, Microsoft Teams and Discord messages, each with a test button.</p>
+      <p>On the <a href="#/schedule">Schedule</a> page, pick a site, how often and what time. Your computer starts the scan for you (Task Scheduler on Windows, launchd on Mac, cron on Linux), stays awake until it ends, the report is saved, and the app closes. The same page has step-by-step setup for Gmail, Microsoft 365, Outlook.com, Yahoo, iCloud and other email, and for Slack, Microsoft Teams and Discord messages, each with a test button.</p>
 
       <h2 id="checks">What gets checked</h2>
       <p><b>Accessibility</b> uses axe-core, the open-source engine behind many commercial tools: about 90 rules for WCAG 2.0, 2.1 and 2.2 (A, AA, optional AAA) plus best practices. The scanner adds these checks of its own:</p>
@@ -119,7 +119,7 @@ export function GuideView() {
       <p><b>No guarantee.</b> {DISCLAIMER} If you receive a demand letter, talk to a lawyer.</p>
 
       <h2 id="privacy">Privacy</h2>
-      <p>Everything runs on your computer. Pages are checked in a locked-down frame with their scripts off (unless you turn them on). Reports, settings and email passwords stay in the app's folder on this PC. Nothing is sent anywhere except the reports you choose to email or post to chat.</p>
+      <p>Everything runs on your computer. Pages are checked in a locked-down frame with their scripts off (unless you turn them on). Reports, settings and email passwords stay in the app's folder on this computer. Nothing is sent anywhere except the reports you choose to email or post to chat.</p>
     </article>
   );
 }

@@ -4,6 +4,10 @@ import { invoke } from '@tauri-apps/api/core';
 
 export const isDesktop = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
+/** The computer's system, for wording ("Windows starts the scan..."). */
+export const osName: 'Windows' | 'Mac' | 'Linux' =
+  typeof navigator === 'undefined' || /Windows/i.test(navigator.userAgent) ? 'Windows' : /Mac/i.test(navigator.userAgent) ? 'Mac' : 'Linux';
+
 export function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!isDesktop) return Promise.reject(new Error('This needs the desktop app.'));
   return invoke<T>(cmd, args);

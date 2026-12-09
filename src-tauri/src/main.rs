@@ -105,7 +105,8 @@ fn open_folder(app: State<'_, App>, sub: Option<String>) -> Result<(), String> {
         p = p.join(s);
     }
     std::fs::create_dir_all(&p).map_err(|e| e.to_string())?;
-    std::process::Command::new("explorer").arg(&p).spawn().map(|_| ()).map_err(|e| e.to_string())
+    let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    std::process::Command::new(opener).arg(&p).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// "Save as" box, then writes the file. Returns the chosen path, or None if cancelled.

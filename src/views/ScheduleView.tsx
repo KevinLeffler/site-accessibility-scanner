@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { call, isDesktop, type EmailSettings } from '../desktop';
+import { call, isDesktop, osName, type EmailSettings } from '../desktop';
 import { SCOPE_LABEL, type Scope } from '../scan/crawler';
 import { useScan } from '../scan/controller';
 import { Icon, useToast } from '../ui/common';
@@ -135,7 +135,7 @@ export function ScheduleView() {
     <section className="page">
       <h1>Scheduled scans</h1>
       <p className="muted" style={{ maxWidth: '75ch' }}>
-        Check your site on a timer and get the report by email or chat. Windows starts the scan for you at the time you pick. Your PC must be on and you must be signed in to Windows at that time. If the PC is off, that scan is skipped and the next one runs as normal.
+        Check your site on a timer and get the report by email or chat. {osName === 'Windows' ? 'Windows Task Scheduler' : osName === 'Mac' ? 'Your Mac' : 'cron'} starts the scan for you at the time you pick. Your computer must be on and you must be signed in at that time. {osName === 'Mac' ? 'If the Mac is asleep, the scan starts when it wakes.' : 'If the computer is off, that scan is skipped and the next one runs as normal.'}
       </p>
       <Schedules />
       <div className="grid-2" style={{ alignItems: 'start', marginTop: 18 }}>
@@ -231,7 +231,7 @@ function Schedules() {
         </div>
         <p className="faint" style={{ margin: 0 }}>Uses your Scan options for the rulebook ({standardText(scan.settings)}), areas to check and speed limit ({speedText(scan.settings.speed)}).</p>
         <label className="check"><input type="checkbox" checked={email} onChange={(e) => setEmail(e.target.checked)} /><span><b>Email the report when it is done</b><span>Uses the email settings below. Chat messages are sent too if you set them up.</span></span></label>
-        <p className="faint" style={{ margin: 0 }}>Tip: big sites take hours, so pick a time at night. The PC stays awake until the scan ends, then the app closes by itself.</p>
+        <p className="faint" style={{ margin: 0 }}>Tip: big sites take hours, so pick a time at night. The computer stays awake until the scan ends, then the app closes by itself.</p>
         <div role="alert" style={{ color: 'var(--critical)' }}>{err}</div>
         <div><button type="button" className="btn btn-primary" onClick={create}><Icon name="clock" /> Add schedule</button></div>
       </section>
@@ -247,7 +247,7 @@ function Schedules() {
             <div className="report-item" key={r.name} style={{ gridTemplateColumns: '1fr auto' }}>
               <div style={{ minWidth: 0 }}>
                 <b>{r.name}</b>
-                <div className="muted" style={{ fontSize: '0.86rem' }}>{r.schedule} | next: {r.nextRun || 'not set'}{r.lastRun && !/^N\/A|1999/.test(r.lastRun) ? ` | last: ${r.lastRun}` : ''}</div>
+                <div className="muted" style={{ fontSize: '0.86rem' }}>{r.schedule}{r.nextRun ? ` | next: ${r.nextRun}` : ''}{r.lastRun && !/^N\/A|1999/.test(r.lastRun) ? ` | last: ${r.lastRun}` : ''}</div>
               </div>
               <div className="row actions">
                 <button type="button" className="btn btn-sm" onClick={() => call('schedule_run_now', { name: r.name }).then(() => toast('Started')).catch((e) => setErr(String(e)))}>Run now</button>

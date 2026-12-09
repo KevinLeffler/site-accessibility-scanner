@@ -130,7 +130,7 @@ export function ScanProgressView() {
               {s?.speed != null && <><dt>Speed</dt><dd>{speedText(s.speed).replace(/ speed$/, '').replace(/^./, (c) => c.toUpperCase())}</dd></>}
               {s?.keyboard && <><dt>Keyboard test</dt><dd>{KEYBOARD_TEXT[s.keyboard]}</dd></>}
             </dl>
-            <p className="faint scanbar-tip">You can open other reports while this runs. Your PC stays awake.</p>
+            <p className="faint scanbar-tip">You can open other reports while this runs. Your computer stays awake.</p>
           </div>
         </div>
       )}

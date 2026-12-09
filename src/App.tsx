@@ -99,7 +99,7 @@ function PreviewBanner() {
     <div className="preview-banner" role="note">
       <Icon name="device" />
       <span className="grow">
-        <b>This is a preview in your web browser.</b> Site Accessibility Scanner is a Windows desktop app. Long scans, pause and resume, scheduling and email only work in the app.
+        <b>This is a preview in your web browser.</b> Site Accessibility Scanner is a desktop app for Windows, Mac and Linux. Long scans, pause and resume, scheduling and email only work in the app.
       </span>
       {ready ? (
         <a className="btn btn-primary btn-sm" href={INSTALLER} download>
