@@ -14,7 +14,9 @@ export function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T>
 }
 
 export const appVersion = __APP_VERSION__;
-export const releasesUrl = 'https://github.com/KevinLeffler/site-accessibility-scanner/releases';
+/** Tip jar for people who want to say thanks. */
+export const supportUrl = 'https://ko-fi.com/kevinleffler';
+export const releasesUrl ='https://github.com/KevinLeffler/site-accessibility-scanner/releases';
 
 /** Opens a web address in the computer's own browser. The app window cannot open
  *  new tabs, so in the desktop app every outside link goes through here. */

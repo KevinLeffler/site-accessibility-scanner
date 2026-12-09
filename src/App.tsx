@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { go, Icon, ToastProvider, useRoute } from './ui/common';
 import { ScanProvider, useScan } from './scan/controller';
 import { SCOPE_LABEL, type Scope } from './scan/crawler';
-import { appVersion, isDesktop, releasesUrl } from './desktop';
+import { appVersion, isDesktop, releasesUrl, supportUrl } from './desktop';
 import { HomeView } from './views/HomeView';
 import { ScanProgressView } from './views/ScanProgressView';
 import { OptionsView } from './views/OptionsView';
@@ -196,7 +196,12 @@ function Sidebar({ top }: { top: string; reportId?: string }) {
             <small>{(s?.pagesDone ?? 0).toLocaleString()} pages checked</small>
           </button>
         ) : (
-          <span className="pill"><span className="dot" aria-hidden="true" /> Free and open source</span>
+          <>
+            <span className="pill"><span className="dot" aria-hidden="true" /> Free and open source</span>
+            <a className="support-link" href={supportUrl} target="_blank" rel="noreferrer">
+              Like it? Buy me a coffee<span className="sr-only"> (opens in your browser)</span>
+            </a>
+          </>
         )}
         {!isDesktop && <span className="faint" style={{ fontSize: '0.78rem' }}>Browser preview. Get the desktop app for long scans.</span>}
       </div>
