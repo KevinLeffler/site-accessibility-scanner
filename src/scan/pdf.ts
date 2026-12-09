@@ -35,7 +35,7 @@ export async function inspectPdf(bytes: Uint8Array): Promise<PdfFacts | null> {
     if (!head.includes('%PDF-')) return null;
     const raw = new TextDecoder('latin1').decode(bytes); // one character per byte
     // Encryption hides everything else, so there is nothing more to ask.
-    if (/\/Encrypt\s+\d+\s+\d+\s+R/.test(raw) || /\/Encrypt\s*<</.test(raw))
+    if (/\/Encrypt\s{1,20}\d{1,10}\s{1,20}\d{1,10}\s{1,20}R/.test(raw) || /\/Encrypt\s{0,20}<</.test(raw))
       return { tagged: false, lang: false, title: false, text: false, encrypted: true };
     let all = raw;
     let budget = MAX_INFLATED;
@@ -45,12 +45,12 @@ export async function inspectPdf(bytes: Uint8Array): Promise<PdfFacts | null> {
     for (const m of raw.matchAll(/\/Type\s*\/ObjStm\b/g)) {
       if (streams >= MAX_OBJSTM || budget <= 0) return null;
       streams++;
+      // A stream's dictionary is short: look a little way around the marker, never across the whole file.
       const objAt = raw.lastIndexOf('obj', m.index!);
-      const after = /stream\r?\n/g;
-      after.lastIndex = m.index!;
-      const s = after.exec(raw);
-      if (!s) return null;
-      const dict = raw.slice(Math.max(0, objAt), s.index);
+      const near = /stream\r?\n/.exec(raw.slice(m.index!, m.index! + 4096));
+      if (!near) return null;
+      const s = { index: m.index! + near.index, 0: near[0] };
+      const dict = raw.slice(Math.max(0, objAt, m.index! - 4096), s.index);
       // Only plain zlib streams are understood (no other filter, no row predictor).
       if (!/\/FlateDecode/.test(dict) || /\/(LZWDecode|ASCIIHexDecode|ASCII85Decode|Crypt)\b/.test(dict) || /\/Predictor\s+(?!1\b)\d+/.test(dict)) return null;
       const start = s.index + s[0].length;
@@ -64,16 +64,16 @@ export async function inspectPdf(bytes: Uint8Array): Promise<PdfFacts | null> {
       budget -= text.length;
       all += '\n' + text;
     }
-    const marked = /\/MarkInfo\s*<<[^>]*?\/Marked\s*true/.test(all) || (/\/MarkInfo\s*\d+\s+\d+\s+R/.test(all) && /\/Marked\s*true/.test(all));
+    // Every pattern below looks a fixed, short distance ahead. A pattern that hunts for a closing
+    // bracket across the whole file can take hours on a file built to make it do so.
+    const marked = /\/MarkInfo\s{0,20}<<[^>]{0,200}?\/Marked\s{0,20}true/.test(all) || (/\/MarkInfo\s{0,20}\d{1,10}\s{1,20}\d{1,10}\s{1,20}R/.test(all) && /\/Marked\s{0,20}true/.test(all));
     const tagged = marked && /\/StructTreeRoot/.test(all);
-    const lang = [...all.matchAll(/\/Lang\s*(?:\(([^)]*)\)|<([0-9A-Fa-f\s]*)>)/g)].some((m) => (m[1] ?? m[2] ?? '').trim() !== '');
-    const infoTitle = [...all.matchAll(/\/Title\s*(?:\(((?:\\.|[^\\)])*)\)|<([0-9A-Fa-f\s]*)>)/g)].some((m) => {
-      if (m[1] != null) return m[1].trim() !== '';
-      const hex = (m[2] ?? '').replace(/\s/g, '').toUpperCase();
-      return hex.length > 4 && hex !== 'FEFF';
-    });
+    // A string that is not empty: "(" then something other than ")" , or "<" then hex digits.
+    const lang = /\/Lang\s{0,20}(?:\(\s{0,20}[^)\s]|<\s{0,20}[0-9A-Fa-f])/.test(all);
+    // <FEFF> alone is an empty title (only the byte-order mark).
+    const infoTitle = /\/Title\s{0,20}(?:\(\s{0,200}(?:\\.|[^\\)\s])|<\s{0,20}(?![Ff][Ee][Ff][Ff]\s{0,20}>)[0-9A-Fa-f])/.test(all);
     // XMP metadata is plain text inside the file: <dc:title><rdf:Alt><rdf:li>Name</rdf:li>...
-    const xmpTitle = [...all.matchAll(/<dc:title>([\s\S]*?)<\/dc:title>/g)].some((m) => [...m[1].matchAll(/<rdf:li[^>]*>([\s\S]*?)<\/rdf:li>/g)].some((li) => li[1].trim() !== ''));
+    const xmpTitle = /<dc:title>\s{0,200}(?:<rdf:(?:Alt|Seq|Bag)[^>]{0,200}>\s{0,200})?<rdf:li[^>]{0,200}>\s{0,200}[^<\s]/.test(all);
     // A file with real text lists fonts in its page resources; a scan has none.
     const text = /\/Font(?![A-Za-z])/.test(all);
     return { tagged, lang, title: infoTitle || xmpTitle, text, encrypted: false };

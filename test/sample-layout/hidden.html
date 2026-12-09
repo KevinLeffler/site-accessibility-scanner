@@ -34,6 +34,12 @@
 </div>
 <!-- A folded section: opens with one click. -->
 <details><summary>Repair log</summary><img src="repair.png" id="details-img"></details>
+<!-- Folded sections that share a name: the browser lets only one be open at a time. Both must be checked. -->
+<details name="faq" open><summary>Who can borrow a boat?</summary><img src="member.png" id="faq-open-img"></details>
+<details name="faq"><summary>How long can I keep it?</summary><img src="clock.png" id="faq-closed-img"></details>
+<!-- Hidden until the browser's "find in page" or a link lands on it. -->
+<p><a href="#price-note">Jump to the price note</a></p>
+<div id="price-note" hidden="until-found"><img src="price.png" id="until-img"></div>
 <!-- A pop-up window that is closed. -->
 <button type="button" aria-controls="care-dialog" aria-haspopup="dialog">How to look after a boat</button>
 <dialog id="care-dialog" aria-label="Boat care"><img src="care.png" id="dialog-img"><button type="button">Close</button></dialog>

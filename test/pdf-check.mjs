@@ -42,6 +42,9 @@ const FILES = {
   'scan.pdf': makePdf({ tagged: true, lang: true, title: true }),
   'bare.pdf': makePdf({ tagged: true, font: true }),
   'locked.pdf': makePdf({ tagged: true, lang: true, title: true, font: true, encrypt: true }),
+  // Built to make a careless reader hunt for closing brackets for hours: 2 MB of openers with
+  // no closers. It has no fonts, so the right answer is "a picture of text", fast.
+  'slow.pdf': Buffer.concat([L('%PDF-1.4\n'), L('/Title ( /Lang ( /MarkInfo<< <dc:title> '.repeat(52000)), L('\n%%EOF\n')]),
   // Its packed part is damaged, so what is inside cannot be seen: it must not be called
   // "no tags" or "a picture of text".
   'damaged.pdf': Buffer.concat([L('%PDF-1.5\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n7 0 obj\n<< /Type /ObjStm /N 3 /First 12 /Filter /FlateDecode /Length 24 >>\nstream\n'), L('this is not zlib data!!!'), L('\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n')]),
@@ -59,11 +62,14 @@ await serveApp(APP);
 await serve(SITE, staticSite(join(here, 'sample-pdf'), SITE, { route }));
 
 const RULES = ['pdf-image-only', 'pdf-not-tagged', 'pdf-no-language', 'pdf-no-title'];
-const NAMES = ['good', 'good-packed', 'untagged', 'scan', 'bare', 'locked', 'damaged', 'fake'];
+const NAMES = ['good', 'good-packed', 'untagged', 'scan', 'bare', 'locked', 'damaged', 'slow', 'fake'];
 const addr = `http://localhost:${SITE}/`;
 
+const t0 = Date.now();
 const { report, errors } = await scan(APP, addr, { sitemap: false });
+const took = Date.now() - t0;
 want(!errors.length, 'no errors in the app while scanning', errors);
+want(took < 30000, `a PDF built to be slow to read does not hold up the scan (whole scan took ${took} ms)`);
 /** The PDF rules that hit one file, and whether its generic "check this PDF" note is still there. */
 const hits = (r, name) => RULES.filter((rule) => findings(r, rule).some((l) => l.includes(`/${name}.pdf:`)));
 const review = (r, name) => findings(r, 'a11y-pdf-link').some((l) => l.includes(`/${name}.pdf`));
@@ -77,6 +83,7 @@ for (const [name, expect, kept] of [
   ['bare', ['pdf-no-language', 'pdf-no-title'], false],
   ['locked', [], true],
   ['damaged', [], true],
+  ['slow', ['pdf-image-only'], false],
   ['fake', [], true],
 ]) {
   want(same(hits(report, name), expect), `${name}.pdf gets ${expect.join(' + ') || 'no PDF finding'}`, hits(report, name));
@@ -85,6 +92,6 @@ for (const [name, expect, kept] of [
 
 const off = (await scan(APP, addr, { sitemap: false, pdfs: false })).report;
 want(RULES.every((r) => findings(off, r).length === 0), 'with "Check PDF files" off there are no PDF findings', RULES.flatMap((r) => findings(off, r)));
-want(NAMES.every((n) => review(off, n)), 'with it off all eight "check this PDF" notes are there', findings(off, 'a11y-pdf-link'));
+want(NAMES.every((n) => review(off, n)), 'with it off all nine "check this PDF" notes are there', findings(off, 'a11y-pdf-link'));
 
 await done();

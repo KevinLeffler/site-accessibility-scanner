@@ -480,10 +480,12 @@ export function reflowProblems(isVisible: (el: Element) => boolean): Found[] {
     if (el.matches(TWO_WAY) || el.closest('table')) continue;
     const cs = getComputedStyle(el);
     if (cs.position === 'fixed' || !isVisible(el)) continue;
-    // Sits in a box that scrolls or clips by itself (a carousel, a code sample): the page does not scroll for it.
+    // Sits in a box that scrolls or clips by itself (a carousel, a code sample), or inside something
+    // pinned to the screen (a slide-in menu waiting off screen): the page does not scroll for it.
     let boxed = false;
     for (let a = el.parentElement; a && a !== body; a = a.parentElement) {
-      if (getComputedStyle(a).overflowX !== 'visible' && past(a.getBoundingClientRect()) <= 4) { boxed = true; break; }
+      const as = getComputedStyle(a);
+      if (as.position === 'fixed' || (as.overflowX !== 'visible' && past(a.getBoundingClientRect()) <= 4)) { boxed = true; break; }
     }
     if (boxed) continue;
     out.push({ el, note: `Sticks out ${Math.round(past(r))}px past the edge of a 320px-wide screen (${Math.round(r.width)}px wide)` });
@@ -536,18 +538,22 @@ export function textSpacingProblems(isVisible: (el: Element) => boolean): Found[
 
 // ---------- moving content, players and tools from other websites ----------
 
-const LOADER = /load|spin|skeleton|shimmer|progress|busy|wait|placeholder|pulse/i;
-const PAUSE = /\b(pause|stop)\b/i;
+// "Please wait" animations are not content. Whole words only: "download-banner" is not a loader.
+const LOADER = /(^|[^a-z])(loading|loader|preloader|load|spinner|spinning|spin|skeleton|shimmer|progress|busy|waiting|wait|placeholder|pulse)($|[^a-z])/i;
+// What a pause control says. "Stop" alone counts; "Bus stop timetable" and "one-stop shop" do not.
+const PAUSE_WORDS = /\bpause\b|^\s*stop\s*$|\bstop\s+(the\s+)?(animations?|motion|movement|moving|video|slide\s?show|slides|carousel|slider|playing|auto-?play|rotation)\b/i;
+const PAUSE_CLASS = /(^|[\s_-])(pause|playpause)($|[\s_-])/i;
 const MEDIA_HOSTS = /youtube(-nocookie)?\.com\/embed|youtu\.be\/|player\.vimeo\.com|wistia\.(com|net)|loom\.com\/embed|dailymotion\.com\/embed|facebook\.com\/plugins\/video|videopress\.com|vidyard\.com|brightcove|jwplayer|jwplatform|twitch\.tv|tiktok\.com\/embed|soundcloud\.com|open\.spotify\.com\/embed|podcasts\.apple\.com|buzzsprout\.com|anchor\.fm|simplecast\.com|libsyn\.com/i;
 // Frames with nothing for a visitor to use (tag managers, sign-in helpers, bot checks).
 const SILENT_FRAMES = /googletagmanager\.com|doubleclick\.net|recaptcha|hcaptcha\.com|challenges\.cloudflare\.com|accounts\.google\.com\/gsi|about:blank/i;
 
-function nameOf(el: Element): string {
-  return ((el.textContent || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '') + ' ' + (el.getAttribute('class') || '')).slice(0, 300);
-}
-
+/** Is there a button (or link) that pauses or stops things? Judged by what it says, or a "pause" class on a button. */
 function hasPauseControl(scope: ParentNode): boolean {
-  return [...scope.querySelectorAll('button, [role=button], a, input[type=button]')].some((b) => PAUSE.test(nameOf(b)));
+  return [...scope.querySelectorAll('button, [role=button], a, input[type=button]')].some((b) => {
+    const says = [(b.textContent || '').trim(), b.getAttribute('aria-label') || '', b.getAttribute('title') || '', b.getAttribute('value') || ''];
+    if (says.some((t) => t.length <= 60 && PAUSE_WORDS.test(t))) return true;
+    return b.tagName !== 'A' && PAUSE_CLASS.test(b.getAttribute('class') || '');
+  });
 }
 
 /** Does any style sheet change things for people who asked their system for less motion? */
@@ -585,14 +591,18 @@ export function movingAndEmbedded(add: Add, nodes: Nodes, isVisible: (el: Elemen
   }
 
   // Slide shows set to change by themselves.
-  const SLIDERS = '[data-ride="carousel"], [data-bs-ride="carousel"], [data-bs-ride="true"], [data-autoplay="true"], [data-autoplay="1"], [data-auto-play="true"], [data-slick*="autoplay"], [data-flickity*="autoPlay"], [data-swiper-autoplay], [data-cycle-timeout], [aria-roledescription="carousel" i][aria-live="off"]';
-  for (const s of q(SLIDERS)) {
-    if (!isVisible(s) || moving.some((m) => m.el.contains(s) || s.contains(m.el))) continue;
-    if (/autoplay["']?\s*:\s*false/i.test(s.getAttribute('data-slick') || '') || hasPauseControl(s)) continue;
+  // Only settings that plainly say "start by yourself": a speed setting alone does not.
+  const SLIDERS = '[data-ride="carousel"], [data-bs-ride="carousel"], [data-bs-ride="true"], [data-autoplay="true"], [data-autoplay="1"], [data-auto-play="true"], [data-swiper-autoplay], [data-cycle-timeout]';
+  const selfStart = /["']?auto-?play["']?\s*:\s*(true|[1-9]\d*)/i;
+  const sliders = [...q(SLIDERS), ...q('[data-slick], [data-flickity]').filter((s) => selfStart.test((s.getAttribute('data-slick') || '') + ' ' + (s.getAttribute('data-flickity') || '')))];
+  for (const s of sliders) {
+    if (!isVisible(s) || moving.some((m) => m.el === s || m.el.contains(s) || s.contains(m.el))) continue;
+    if (hasPauseControl(s)) continue;
     moving.push({ el: s, note: 'Slide show changes by itself and has no pause button' });
   }
 
-  // Animations that never end (or run longer than 5 seconds), unless the site handles "reduce motion".
+  // Animations that never end, unless the site handles "reduce motion" or offers a pause control.
+  // One that plays once and stops (a slow fade-in) is not reported, however long it takes.
   if (typeof document.getAnimations === 'function' && !respectsReducedMotion() && !hasPauseControl(document)) {
     const seen = new Set<Element>();
     for (const a of document.getAnimations()) {
@@ -601,15 +611,13 @@ export function movingAndEmbedded(add: Add, nodes: Nodes, isVisible: (el: Elemen
       const el = eff?.target;
       if (!el || seen.has(el) || a.playState !== 'running') continue;
       seen.add(el);
-      const t = eff.getComputedTiming();
-      const end = Number(t.endTime);
-      if (!(t.iterations === Infinity || end > 5000)) continue;
+      if (eff.getComputedTiming().iterations !== Infinity) continue;
       const name = (a as CSSAnimation).animationName || 'animation';
       if (LOADER.test(name + ' ' + (el.getAttribute('class') || '') + ' ' + el.id) || el.closest('[aria-busy="true"], [role=progressbar], [role=status]')) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 24 || r.height < 24 || !isVisible(el)) continue;
       if (moving.some((m) => m.el.contains(el))) continue;
-      moving.push({ el, note: `The "${name}" animation ${t.iterations === Infinity ? 'never stops' : `runs for ${Math.round(end / 1000)} seconds`}; there is no pause button and no prefers-reduced-motion rule` });
+      moving.push({ el, note: `The "${name}" animation never stops; there is no pause button and no prefers-reduced-motion rule` });
     }
   }
   const noteOf = (list: Found[]) => (el: Element) => list.find((x) => x.el === el)?.note;
@@ -646,7 +654,8 @@ export function movingAndEmbedded(add: Add, nodes: Nodes, isVisible: (el: Elemen
  * Visitors open them with a click, so what is inside must work too.
  */
 export function hiddenParts(): Element[] {
-  const hidden = (el: Element) => !(el as HTMLElement).getClientRects().length || getComputedStyle(el).visibility === 'hidden';
+  // hidden="until-found" keeps its box but shows nothing: it counts as hidden too.
+  const hidden = (el: Element) => !(el as HTMLElement).getClientRects().length || getComputedStyle(el).visibility === 'hidden' || el.getAttribute('hidden') === 'until-found';
   const found = new Set<Element>();
   const take = (el: Element | null) => {
     if (!el || el === document.body || el === document.documentElement || !hidden(el)) return;

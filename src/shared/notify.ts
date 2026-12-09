@@ -12,7 +12,8 @@ export interface Change {
 }
 
 export function compareReports(now: Report, before: Report | null): Change | null {
-  if (!before) return null;
+  // A scan that checked no pages has no score: comparing with it would invent a rise or a drop.
+  if (!before || !before.pages.some((p) => !p.error) || !now.pages.some((p) => !p.error)) return null;
   const a = new Set(groupProblems(before).filter((p) => p.kind === 'violation').map((p) => p.key));
   const b = new Set(groupProblems(now).filter((p) => p.kind === 'violation').map((p) => p.key));
   return {

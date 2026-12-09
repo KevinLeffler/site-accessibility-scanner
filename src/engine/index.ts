@@ -689,6 +689,10 @@ export async function scanDocument(opts: EngineOptions = {}): Promise<PageResult
   const a11y = settings.categories.includes('accessibility');
   // Folded sections open with one click, so what is inside them is part of the page:
   // open them for the checks, and fold them again at the end.
+  // Sections that share a name close each other (only one may be open): drop the name for
+  // the length of the check, so every one of them can be open at once.
+  const named = a11y ? [...document.querySelectorAll('details[name]')].map((d) => [d, d.getAttribute('name')!] as const) : [];
+  for (const [d] of named) d.removeAttribute('name');
   const folded = a11y ? [...document.querySelectorAll('details:not([open])')] : [];
   for (const d of folded) d.setAttribute('open', '');
   const phone = a11y && settings.phone !== false && !!opts.resize;
@@ -717,6 +721,11 @@ export async function scanDocument(opts: EngineOptions = {}): Promise<PageResult
       /* the keyboard test must never stop the rest of the page's checks */
     }
   }
+  // The page's links, words and "is it empty without scripts" are read now, while the page
+  // still looks the way a visitor on a normal screen sees it. The looks below change it for a moment.
+  const links = collectLinks();
+  const words = settings.categories.includes('usability') ? collectWords(selectorFor, isVisible) : undefined;
+  const needsScripts = scriptBuilt(settings).yes || undefined;
   if (a11y) {
     // None of these extra looks may stop the rest of the page's checks.
     try {
@@ -765,10 +774,10 @@ export async function scanDocument(opts: EngineOptions = {}): Promise<PageResult
     title: document.title.trim(),
     scannedAt: new Date().toISOString(),
     issues,
-    links: collectLinks(),
-    words: settings.categories.includes('usability') ? collectWords(selectorFor, isVisible) : undefined,
+    links,
+    words,
     meta: { description: desc, canonical },
-    needsScripts: scriptBuilt(settings).yes || undefined,
+    needsScripts,
     stats: {
       elements: document.getElementsByTagName('*').length,
       images: document.images.length,
@@ -778,7 +787,9 @@ export async function scanDocument(opts: EngineOptions = {}): Promise<PageResult
       tabStops,
     },
   };
+  // Fold first, then give the names back: that way no section closes another.
   for (const d of folded) d.removeAttribute('open');
+  for (const [d, name] of named) d.setAttribute('name', name);
   return result;
 }
 
@@ -790,11 +801,6 @@ export function childRun(id: string, opts: EngineOptions): void {
   // The app owns the frame this page sits in: ask it to change the width, and wait for its answer.
   const resize = (width: number | null) =>
     new Promise<boolean>((done) => {
-      // Going back to the normal width: nothing waits for it.
-      if (width == null) {
-        parent.postMessage({ type: 'sitescan:resize', id, width }, '*');
-        return done(true);
-      }
       const finish = (ok: boolean) => {
         removeEventListener('message', onMsg);
         clearTimeout(timer);

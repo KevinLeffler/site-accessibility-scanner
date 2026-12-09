@@ -107,6 +107,8 @@ export interface CrawlCheckpoint {
   savedAt: string;
   /** The sitemap pages are already in the queue. */
   sitemapsRead?: boolean;
+  /** Pages only the sitemap lists, waiting behind the linked pages (scans with a page limit). */
+  later?: string[];
 }
 
 const NON_PAGE = /\.(pdf|jpe?g|png|gif|webp|svg|avif|ico|bmp|tiff?|zip|rar|7z|gz|tgz|mp4|m4v|mp3|wav|webm|mov|avi|docx?|xlsx?|pptx?|csv|txt|xml|json|js|mjs|css|woff2?|ttf|otf|eot|exe|msi|dmg|apk|rss|atom)$/i;
@@ -186,6 +188,8 @@ export class Crawler {
   /** Addresses on the site that sent the scanner to another website (not checked). */
   private leftSite: string[] = [];
   private sitemapsRead = false;
+  /** Pages only the sitemap lists, used after the linked pages when there is a page limit. */
+  private later: string[] = [];
 
   constructor(
     private start: string,
@@ -202,6 +206,7 @@ export class Crawler {
       for (const p of this.report.pages) this.done.add(p.url);
       // Older resume points have no flag; their queue was built without the sitemap, so leave it be.
       this.sitemapsRead = resume.sitemapsRead ?? true;
+      this.later = resume.later ?? [];
       for (const p of this.report.pages) this.interner.intern(p);
       this.queue = resume.queue;
       this.seen = new Set(resume.seen);
@@ -443,8 +448,9 @@ export class Crawler {
         files.push(...locs);
         continue;
       }
+      const limit = this.settings.maxPages;
       for (const loc of locs) {
-        if (this.seen.size >= pageLimit(this.settings)) return;
+        if (limit > 0 ? this.later.length >= limit : this.seen.size >= pageLimit(this.settings)) return;
         let u: URL;
         try {
           u = new URL(normalizeUrl(loc));
@@ -454,6 +460,12 @@ export class Crawler {
         if (!this.inScope(u, 0)) continue;
         const key = this.canon(u);
         if (this.seen.has(key)) continue;
+        // With a page limit, pages reached by following links go first (the ones visitors find);
+        // sitemap pages wait and fill what is left of the limit.
+        if (limit > 0) {
+          this.later.push(key);
+          continue;
+        }
         this.seen.add(key);
         this.queue.push({ url: key, depth: 1 });
       }
@@ -500,6 +512,7 @@ export class Crawler {
   /** PDF files the pages link to, with where each is linked from. Not saved in the resume point: a resumed scan only checks PDFs found after the restart. */
   private pdfs = new Map<string, { refs: { page: string; selector: string; html: string }[]; facts?: PdfFacts | null }>();
   private pdfQueue: string[] = [];
+  private pdfsOver = false;
 
   /** Notes each PDF a page links to (once per PDF) so it can be downloaded and checked. */
   private collectPdfs(page: string, links: LinkInfo[]) {
@@ -512,7 +525,10 @@ export class Crawler {
       if (!/^https?:$/.test(u.protocol) || !/\.pdf$/i.test(u.pathname)) continue;
       let e = this.pdfs.get(key);
       if (!e) {
-        if (this.pdfs.size >= MAX_PDFS) continue;
+        if (this.pdfs.size >= MAX_PDFS) {
+          this.pdfsOver = true;
+          continue;
+        }
         this.pdfs.set(key, (e = { refs: [] }));
         this.pdfQueue.push(key);
       }
@@ -675,8 +691,15 @@ export class Crawler {
     }, 1000);
     try {
       if (firstDone) await startSiteWork();
-      while (!this.stopped && (this.queue.length || inflight.size)) {
+      while (!this.stopped && (this.queue.length || inflight.size || this.later.length)) {
         await this.gate();
+        // No linked page is waiting: take the next page that only the sitemap lists.
+        while (!this.queue.length && this.later.length && this.seen.size < pageLimit(this.settings)) {
+          const url = this.later.shift()!;
+          if (this.seen.has(url)) continue;
+          this.seen.add(url);
+          this.queue.push({ url, depth: 1 });
+        }
         // The first page goes alone: where it ends up decides which site this is.
         const ahead = firstDone ? prefetch : 1;
         while (inflight.size < ahead && this.queue.length && this.report.pages.length + inflight.size < pageLimit(this.settings)) {
@@ -698,7 +721,9 @@ export class Crawler {
             if (!isDesktop && res.error === 'blocked') throw new BlockedError(item.url);
             this.report.pages.push({
               url: item.url, title: '', scannedAt: new Date().toISOString(), status: res.status,
-              error: res.status ? `The server answered HTTP ${res.status}.` : `Could not load: ${res.error ?? 'no answer'}`,
+              error: res.status >= 400 ? `The server answered HTTP ${res.status}.`
+                : res.status && !res.error ? `This address did not send a web page${res.contentType ? ` (it sent ${res.contentType.split(';')[0].trim()})` : ''}.`
+                : `Could not load: ${res.error ?? 'no answer'}`,
               issues: [], links: [], stats: { elements: 0, images: 0, links: 0, forms: 0 },
             });
           }
@@ -788,6 +813,7 @@ export class Crawler {
     const firstOk = this.report.pages.find((p) => !p.error);
     if (extra.length && firstOk) firstOk.issues.push(...extra);
     this.applyPdfs(byUrl);
+    if (this.pdfsOver) this.report.notes!.push(`The site links to more than ${MAX_PDFS} PDF files. The first ${MAX_PDFS} were opened and checked; the others still need a check by hand.`);
     finalizeReport(this.report);
     if (isDesktop) void call('checkpoint_clear').catch(() => {});
     this.phase = 'done';
@@ -812,6 +838,7 @@ export class Crawler {
       elapsedMs: this.stats.elapsedMs,
       savedAt: new Date().toISOString(),
       sitemapsRead: this.sitemapsRead,
+      later: this.later,
     };
     await call('checkpoint_save', { json: JSON.stringify(cp) }).catch(() => {});
   }

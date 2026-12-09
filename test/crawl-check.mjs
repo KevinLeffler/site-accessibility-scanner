@@ -68,6 +68,25 @@ const main = `localhost:${SITE}`;
   want(has(report, `${main}/alias-only.html`) === 1, 'www. still counts as the same site', list);
 }
 
+// ---- 2b. With a page limit, pages reached by links come before pages only the sitemap lists.
+{
+  const { report } = await scan(APP, `http://localhost:${SITE}/`, { maxPages: 3 });
+  const list = paths(report);
+  want(list.length === 3, 'a limit of 3 pages gives 3 pages', list);
+  want(has(report, `${main}/`) === 1 && has(report, `${main}/about.html`) === 1, 'the limit is spent on the home page and the pages it links to', list);
+  want(!has(report, `${main}/orphan.html`), 'a page only the sitemap lists waits behind the linked pages', list);
+}
+{
+  const { report } = await scan(APP, `http://localhost:${SITE}/orphan.html`, { maxPages: 3 });
+  want(has(report, `${main}/`) === 1, 'when links run out before the limit, sitemap pages fill it', paths(report));
+}
+
+// ---- 2c. An address that is not a web page says so.
+{
+  const { screen } = await scan(APP, `http://localhost:${SITE}/robots.txt`);
+  want(/did not send a web page \(it sent text\/plain\)/.test(screen) && /No pages could be checked/.test(screen), 'an address that is not a web page gets a reason that fits', screen.slice(0, 300));
+}
+
 // ---- 3. A scan that could check nothing must not look clean.
 {
   const { report, screen } = await scan(APP, `http://127.0.0.1:${DOWN}/`);
