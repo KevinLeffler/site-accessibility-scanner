@@ -15,6 +15,7 @@ import { NodeInterner, packReport, unpackReport, type PackedReport } from '../sh
 import { call, isDesktop, type FetchResult, type LinkStatusRow } from '../desktop';
 import { BlockedError, loadEngineSource, KeyboardPlan, PhonePlan, scanHtml } from './runner';
 import type { Sheet } from './source';
+import { inspectPdf, pdfProblems, type PdfFacts } from './pdf';
 
 export type Scope = 'site' | 'folder' | 'page' | 'links';
 
@@ -114,6 +115,9 @@ const LINK_BATCH = 24;
 const CHECKPOINT_EVERY_MS = 90_000;
 /** Most sitemap files read in one scan (a sitemap can point at more sitemaps). */
 const MAX_SITEMAPS = 50;
+const MAX_PDFS = 100;
+const MAX_PDF_REFS = 200;
+const MAX_PDF_BYTES = 20 * 1024 * 1024;
 const IP_HOST = /^(\d{1,3}(\.\d{1,3}){3}|\[.*\])$/;
 
 /** A site's name without "www.": example.com and www.example.com are the same site. */
@@ -386,6 +390,22 @@ export class Crawler {
     }
   }
 
+  /** A linked file as bytes (a PDF). null if it did not download or is over 20 MB. */
+  private async getBytes(url: string): Promise<Uint8Array | null> {
+    if (isDesktop) {
+      const b = await call<ArrayBuffer>('fetch_bytes', { url }).catch(() => null);
+      return b && b.byteLength ? new Uint8Array(b) : null;
+    }
+    try {
+      const r = await fetch(url, { credentials: 'omit' });
+      if (!r.ok || Number(r.headers.get('content-length')) > MAX_PDF_BYTES) return null;
+      const b = await r.arrayBuffer();
+      return b.byteLength && b.byteLength <= MAX_PDF_BYTES ? new Uint8Array(b) : null;
+    } catch {
+      return null;
+    }
+  }
+
   private texts = new Map<string, Promise<string | null>>();
   /** robots.txt and sitemap files are read by more than one check: download each once. */
   private getTextOnce(url: string): Promise<string | null> {
@@ -475,6 +495,66 @@ export class Crawler {
       if (!sm || !/<(urlset|sitemapindex)/i.test(sm)) out.push(ruleIssue('ai-no-sitemap', [{ selector: '/sitemap.xml', html: '', note: 'No /sitemap.xml and no Sitemap: line in robots.txt' }]));
     }
     return out;
+  }
+
+  /** PDF files the pages link to, with where each is linked from. Not saved in the resume point: a resumed scan only checks PDFs found after the restart. */
+  private pdfs = new Map<string, { refs: { page: string; selector: string; html: string }[]; facts?: PdfFacts | null }>();
+  private pdfQueue: string[] = [];
+
+  /** Notes each PDF a page links to (once per PDF) so it can be downloaded and checked. */
+  private collectPdfs(page: string, links: LinkInfo[]) {
+    if (this.settings.pdfs === false || !this.settings.categories.includes('accessibility')) return;
+    for (const l of links) {
+      if (l.type !== 'a') continue;
+      const key = normalizeUrl(l.href);
+      let u: URL;
+      try { u = new URL(key); } catch { continue; }
+      if (!/^https?:$/.test(u.protocol) || !/\.pdf$/i.test(u.pathname)) continue;
+      let e = this.pdfs.get(key);
+      if (!e) {
+        if (this.pdfs.size >= MAX_PDFS) continue;
+        this.pdfs.set(key, (e = { refs: [] }));
+        this.pdfQueue.push(key);
+      }
+      if (e.refs.length < MAX_PDF_REFS) e.refs.push({ page, selector: l.selector, html: l.html.slice(0, 160) });
+    }
+  }
+
+  private async pdfWorker() {
+    while (!this.stopped) {
+      await this.gate();
+      const url = this.pdfQueue.shift();
+      if (!url) {
+        if (this.pagesFinished) return;
+        await new Promise((r) => setTimeout(r, 400));
+        continue;
+      }
+      const bytes = await this.getBytes(url);
+      this.pdfs.get(url)!.facts = bytes ? await inspectPdf(bytes).catch(() => null) : null;
+    }
+  }
+
+  /** Puts each readable PDF's own problems on the pages that link to it, and drops the generic "check the PDF" note for it. */
+  private applyPdfs(byUrl: Map<string, PageResult>) {
+    for (const [url, e] of this.pdfs) {
+      if (!e.facts || e.facts.encrypted) continue; // unread or locked files keep the review note
+      const problems = pdfProblems(e.facts);
+      for (const ref of e.refs) {
+        const pg = byUrl.get(ref.page);
+        if (!pg) continue;
+        for (const p of problems) {
+          const node = { selector: ref.selector, html: ref.html, note: url + ': ' + p.note };
+          const have = pg.issues.find((i) => i.rule === p.rule);
+          if (have) have.nodes.push(node);
+          else pg.issues.push(ruleIssue(p.rule, [node]));
+        }
+        const link = pg.issues.find((i) => i.rule === 'a11y-pdf-link');
+        if (link) {
+          link.nodes = link.nodes.filter((n) => normalizeUrl(n.note ?? '') !== url);
+          if (!link.nodes.length) pg.issues = pg.issues.filter((i) => i !== link);
+        }
+      }
+    }
   }
 
   private slowed = false;
@@ -585,7 +665,7 @@ export class Crawler {
     // Download a few pages ahead, but never more at once than the speed limit allows for.
     const prefetch = this.speed >= 3 ? 4 : 2;
     if (isDesktop) void call('keep_awake', { on: true }).catch(() => {});
-    const linkWorkers = [this.linkWorker(), this.linkWorker()];
+    const linkWorkers = [this.linkWorker(), this.linkWorker(), this.pdfWorker()];
     const inflight = new Map<string, Promise<{ item: { url: string; depth: number }; res: FetchResult }>>();
     let ticks = 0;
     const tick = setInterval(() => {
@@ -652,6 +732,7 @@ export class Crawler {
         if (res.cookies?.length && this.settings.categories.includes('privacy')) page.issues.push(...cookieIssues(res.cookies, finalUrl, this.cookiesSeen));
         this.interner.intern(page);
         this.handleLinks(finalUrl, item.depth, page.links);
+        this.collectPdfs(finalUrl, page.links);
         page.links = [];
         this.report.pages.push(page);
         this.notePage(page);
@@ -706,6 +787,7 @@ export class Crawler {
     const extra: Issue[] = siteIssues ? await (siteIssues as Promise<Issue[]>) : [];
     const firstOk = this.report.pages.find((p) => !p.error);
     if (extra.length && firstOk) firstOk.issues.push(...extra);
+    this.applyPdfs(byUrl);
     finalizeReport(this.report);
     if (isDesktop) void call('checkpoint_clear').catch(() => {});
     this.phase = 'done';

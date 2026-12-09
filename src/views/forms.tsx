@@ -213,6 +213,7 @@ export function SettingsPanel({ settings, onChange }: { settings: ScanSettings; 
           </span>
         </div>
         <label className="check"><input type="checkbox" checked={settings.phone !== false} onChange={(e) => set('phone', e.target.checked)} /><span><b>Check a phone-size screen too</b><span>Looks at every page again at 320px wide, which is a small phone and also a desktop browser zoomed to 400%. Finds pages that scroll sideways. On a few pages of each layout it also runs the full checks, to find problems in what only phones show, such as the menu button.</span></span></label>
+        <label className="check"><input type="checkbox" checked={settings.pdfs !== false} onChange={(e) => set('pdfs', e.target.checked)} /><span><b>Check PDF files</b><span>Downloads each PDF the site links to (once per scan) and checks it for tags, a language, a title and real text. Files over 20 MB are skipped.</span></span></label>
         <label className="check"><input type="checkbox" checked={settings.bestPractices} onChange={(e) => set('bestPractices', e.target.checked)} /><span><b>Include accessibility best practices</b><span>Extra checks that are good habits but not strict WCAG rules, such as one main landmark and no skipped heading levels.</span></span></label>
       </section>
 

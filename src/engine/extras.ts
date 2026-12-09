@@ -468,22 +468,25 @@ export function reflowProblems(isVisible: (el: Element) => boolean): Found[] {
   if (!vw || over <= 4) return [];
   const out: Found[] = [];
   const els = body.querySelectorAll('*');
+  // Pages written right to left (Arabic, Hebrew) spill over the left edge instead of the right.
+  const rtl = getComputedStyle(root).direction === 'rtl';
+  const past = (r: DOMRect) => (rtl ? -r.left : r.right - vw);
   for (let i = 0; i < els.length && i < 6000 && out.length < 10; i++) {
     const el = els[i];
     if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|BR|HEAD)$/.test(el.tagName)) continue;
     if (out.some((x) => x.el.contains(el))) continue; // inside something already listed
     const r = el.getBoundingClientRect();
-    if (r.width < 2 || r.height < 2 || r.right <= vw + 4) continue;
+    if (r.width < 2 || r.height < 2 || past(r) <= 4) continue;
     if (el.matches(TWO_WAY) || el.closest('table')) continue;
     const cs = getComputedStyle(el);
     if (cs.position === 'fixed' || !isVisible(el)) continue;
     // Sits in a box that scrolls or clips by itself (a carousel, a code sample): the page does not scroll for it.
     let boxed = false;
     for (let a = el.parentElement; a && a !== body; a = a.parentElement) {
-      if (getComputedStyle(a).overflowX !== 'visible' && a.getBoundingClientRect().right <= vw + 4) { boxed = true; break; }
+      if (getComputedStyle(a).overflowX !== 'visible' && past(a.getBoundingClientRect()) <= 4) { boxed = true; break; }
     }
     if (boxed) continue;
-    out.push({ el, note: `Sticks out ${Math.round(r.right - vw)}px past the edge of a 320px-wide screen (${Math.round(r.width)}px wide)` });
+    out.push({ el, note: `Sticks out ${Math.round(past(r))}px past the edge of a 320px-wide screen (${Math.round(r.width)}px wide)` });
   }
   if (!out.length) out.push({ el: root, note: `The page is ${Math.round(over)}px wider than a 320px-wide screen` });
   return out;

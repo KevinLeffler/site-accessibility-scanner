@@ -157,6 +157,24 @@ impl Net {
         Err("server kept saying it was busy".into())
     }
 
+    /// Downloads a file as bytes (a linked PDF). None if it fails or is over 20 MB.
+    pub async fn fetch_bytes(&self, url: &str) -> Option<Vec<u8>> {
+        const MAX: usize = 20 * 1024 * 1024;
+        let mut r = self.send(reqwest::Method::GET, url).await.ok()?;
+        if !r.status().is_success() || r.content_length().map_or(false, |n| n > MAX as u64) {
+            return None;
+        }
+        // Read piece by piece and stop at the limit: a server may not say how big the file is.
+        let mut body: Vec<u8> = Vec::new();
+        while let Some(piece) = r.chunk().await.ok()? {
+            if body.len() + piece.len() > MAX {
+                return None;
+            }
+            body.extend_from_slice(&piece);
+        }
+        Some(body)
+    }
+
     /// Downloads a style sheet (or other small text file). None if it fails or is huge.
     pub async fn fetch_text(&self, url: &str) -> Option<String> {
         let r = self.send(reqwest::Method::GET, url).await.ok()?;

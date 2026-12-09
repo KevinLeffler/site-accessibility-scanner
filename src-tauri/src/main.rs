@@ -33,6 +33,12 @@ async fn fetch_text(app: State<'_, App>, url: String) -> Result<Option<String>, 
     Ok(app.net.fetch_text(&url).await)
 }
 
+/// A linked file's bytes (a PDF), handed to JavaScript as an ArrayBuffer. Empty = nothing.
+#[tauri::command]
+async fn fetch_bytes(app: State<'_, App>, url: String) -> Result<tauri::ipc::Response, String> {
+    Ok(tauri::ipc::Response::new(app.net.fetch_bytes(&url).await.unwrap_or_default()))
+}
+
 #[tauri::command]
 async fn check_links(app: State<'_, App>, urls: Vec<String>, concurrency: Option<usize>) -> Result<Vec<net::LinkStatus>, String> {
     Ok(app.net.check_links(urls, concurrency.unwrap_or(8)).await)
@@ -265,6 +271,7 @@ fn main() {
             fetch_page,
             check_links,
             fetch_text,
+            fetch_bytes,
             set_speed,
             speed_status,
             keep_awake,

@@ -50,7 +50,7 @@ The same header, footer or product-card problem repeats on every page of a big s
 
 | Area | Examples |
 |---|---|
-| Accessibility | ~90 axe-core rules for WCAG 2.0 / 2.1 / 2.2 A, AA (optional AAA) and best practices, plus: placeholder-only labels, missing `autocomplete`, timed refresh, PDF links, tiny text, keyboard focus you cannot see, links shown only by colour, tables without headers, words added by CSS |
+| Accessibility | ~90 axe-core rules for WCAG 2.0 / 2.1 / 2.2 A, AA (optional AAA) and best practices, plus: placeholder-only labels, missing `autocomplete`, timed refresh, linked PDF files (tags, language, title, real text), tiny text, keyboard focus you cannot see, links shown only by colour, tables without headers, words added by CSS |
 | Phones, zoom and motion | Every page again at 320px wide (a small phone, or 400% zoom): pages that scroll sideways, and problems in what only phones show, such as the menu button. Text cut off when spacing is widened. Videos, slide shows and animations that cannot be paused |
 | Hidden parts | Tab panels, pop-up windows, sub-menus and folded sections that only show after a click. Players and tools from other websites are listed for a person to check |
 | Keyboard | Where the Tab key goes on every page: controls it cannot reach, focus on hidden things, menus that open only with a mouse, skip links that go nowhere, Tab order that jumps around, pages that take over the Tab key |

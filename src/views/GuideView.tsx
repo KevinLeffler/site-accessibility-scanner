@@ -115,13 +115,17 @@ export function GuideView() {
         <li>Use the site with only the keyboard: Tab through every link, menu, form and pop-up. Can you see where you are? Can you close pop-ups with Esc?</li>
         <li>Is the alt text accurate? (A tool knows alt text exists, not that it is right.)</li>
         <li>Zoom the browser to 200%. Does everything still fit and work?</li>
-        <li>Videos have captions; PDFs are tagged and readable.</li>
+        <li>Videos have captions that are correct. The scan lists the players it finds, but cannot watch them.</li>
+        <li>PDFs read in the right order. The scan checks that a PDF has tags, a language, a title and real text, not that the tags are right.</li>
+        <li>Send each form with a mistake in it. Is every error explained in words, next to its field? The scan never sends a form.</li>
+        <li>Booking forms, chat boxes, maps and other tools that come from another company. The scan lists them, but cannot look inside them.</li>
+        <li>Pages behind a login. The scan only sees what a visitor who is not signed in sees.</li>
         <li>Try a screen reader: NVDA (free, Windows) or VoiceOver (built into Mac and iPhone).</li>
       </ul>
       <p><b>No guarantee.</b> {DISCLAIMER} If you receive a demand letter, talk to a lawyer.</p>
 
       <h2 id="privacy">Privacy</h2>
-      <p>Everything runs on your computer. Pages are checked in a locked-down frame with their scripts off (unless you turn them on). Reports, settings and email passwords stay in the app's folder on this computer. Nothing is sent anywhere except the reports you choose to email or post to chat. When it starts, the app asks GitHub if a newer version is out; no information about you or your scans is sent.</p>
+      <p>Everything runs on your computer. Pages are checked in a locked-down frame with their scripts off (unless you turn them on, or a page is empty without them). Reports, settings and email passwords stay in the app's folder on this computer. Nothing is sent anywhere except the reports you choose to email or post to chat. When it starts, the app asks GitHub if a newer version is out; no information about you or your scans is sent.</p>
 
       <h2 id="updates">Updates</h2>
       <p>When a new version is out, a bar at the top says so. Click <b>Update now</b>: the app gets the new version, installs it and restarts. Your reports and settings are kept. Updates are signed, and the app refuses one that is not. It never updates in the middle of a scan or a scheduled run. Versions before 0.3.5 cannot update themselves: install 0.3.5 or later once by hand.</p>

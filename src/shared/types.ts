@@ -119,6 +119,8 @@ export interface ScanSettings {
   sitemap?: boolean;
   /** Also check each page on a phone-size screen (320px wide, the same as 400% zoom). On unless false. */
   phone?: boolean;
+  /** Download linked PDF files and check them. On unless false. */
+  pdfs?: boolean;
 }
 
 export const DEFAULT_SETTINGS: ScanSettings = {
@@ -134,6 +136,7 @@ export const DEFAULT_SETTINGS: ScanSettings = {
   subdomains: true,
   sitemap: true,
   phone: true,
+  pdfs: true,
 };
 
 /** The page limit as a number; "no limit" becomes a number too big to reach. */
