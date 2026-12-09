@@ -35,3 +35,6 @@ Commits use the GitHub no-reply email, never a business email.
 - Desktop tests start the app with `SITESCAN_TEST_WINDOWS=offscreen` (see `test/signin-check.mjs`):
   its windows then open off the screen and never come to the front. Never start the app from
   a test without it: a window that takes the screen locks the maintainer out of their work.
+  A desktop test also runs `test/window-watch.ps1` next to the app (see `test/tool-check.mjs`) and fails
+  if any window of the app or its browser parts was on the screen or in front. Do not click
+  "Stop and see results" in a desktop test: its "are you sure" box is a real box on the screen.

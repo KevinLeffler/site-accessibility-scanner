@@ -381,7 +381,8 @@ fn main() {
             signin::signin_forget,
             signin::signin_use,
             signin::signin_shown,
-            tool::tool_check
+            tool::tool_check,
+            tool::tool_cancel
         ])
         .run(context)
         .expect("error while running Site Accessibility Scanner");

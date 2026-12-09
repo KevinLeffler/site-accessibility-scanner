@@ -6,8 +6,7 @@ import axe from 'axe-core';
 import type { Issue, IssueNode, LinkInfo, PageResult, Report, ScanSettings } from '../shared/types';
 import { DEFAULT_SETTINGS } from '../shared/types';
 import { RULES } from './rules';
-import { AXE_HINTS, COMMONLY_CITED } from './axeHints';
-import { wcag3For } from './wcag3';
+import { axeText } from './axeMeta';
 import { collectWords, extraChecks, focusRuleMatcher, hiddenParts, movingAndEmbedded, reflowProblems, textSpacingProblems } from './extras';
 import { keyboardChecks } from './keyboard';
 import { judgeContrast } from './contrast';
@@ -132,27 +131,6 @@ function axeTags(s: ScanSettings): string[] {
   return tags;
 }
 
-function standardsFromTags(tags: string[]): { standards: string[]; level?: 'A' | 'AA' | 'AAA' } {
-  let version = '2.0';
-  let level: 'A' | 'AA' | 'AAA' | undefined;
-  for (const t of tags) {
-    const m = /^wcag2(\d?)(a{1,3})$/.exec(t);
-    if (m) {
-      version = m[1] ? '2.' + m[1] : '2.0';
-      level = m[2].toUpperCase() as 'A' | 'AA' | 'AAA';
-    }
-  }
-  const sc = tags
-    .map((t) => /^wcag(\d)(\d)(\d+)$/.exec(t))
-    .filter(Boolean)
-    .map((m) => `${m![1]}.${m![2]}.${m![3]}`);
-  const standards: string[] = sc.map((c) => `WCAG ${version} ${level ?? ''} ${c}`.replace(/\s+/g, ' '));
-  if (tags.includes('section508')) standards.push('Section 508');
-  if (tags.includes('EN-301-549')) standards.push('EN 301 549');
-  if (tags.includes('best-practice')) standards.push('Best practice');
-  return { standards, level };
-}
-
 /** axe lists every way an element could pass; the first reasons are the useful ones. */
 function shortSummary(text?: string): string | undefined {
   if (!text) return undefined;
@@ -172,23 +150,10 @@ async function runAxe(settings: ScanSettings, pass: AxePass = {}): Promise<Issue
   const convert = (r: axe.Result, kind: 'violation' | 'review') => {
     if (pass.keep) r = { ...r, nodes: r.nodes.filter((n) => pass.keep!(r.id, n)) };
     if (!r.nodes.length) return;
-    const { standards, level } = standardsFromTags(r.tags);
-    const w3 = wcag3For(r.id);
-    if (w3) standards.push(w3);
-    const hint = AXE_HINTS[r.id];
     out.push({
-      rule: r.id,
-      category: 'accessibility',
+      ...axeText(r),
       severity: (r.impact as Issue['severity']) || 'moderate',
       kind,
-      title: hint?.title ?? r.help,
-      why: r.description,
-      fix: hint?.fix ?? 'See the notes on each element.',
-      standards,
-      wcagLevel: level,
-      commonlyCited: COMMONLY_CITED.has(r.id) && !!level,
-      helpUrl: r.helpUrl,
-      source: 'axe-core',
       nodes: r.nodes.slice(0, MAX_NODES).map((n) => ({
         selector: targetOf(n),
         html: n.html.length > 260 ? n.html.slice(0, 260) + '...' : n.html,

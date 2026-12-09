@@ -24,6 +24,9 @@ tauri-plugin-process = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_System_Power", "Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+# To mute the hidden window a tool is checked in. Same versions as Tauri itself uses.
+webview2-com = "0.39"
+windows-core = "0.62"
 
 [profile.release]
 opt-level = 3

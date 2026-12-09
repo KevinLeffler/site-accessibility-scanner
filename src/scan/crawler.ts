@@ -6,7 +6,7 @@
 // - Memory and report size stay small: repeated problem elements are shared,
 //   and link lists are only kept for links that turned out broken.
 
-import type { LinkInfo, PageResult, Report, ScanSettings, Severity } from '../shared/types';
+import type { IssueNode, LinkInfo, PageResult, Report, ScanSettings, Severity } from '../shared/types';
 import { pageLimit } from '../shared/types';
 import type { Issue } from '../shared/types';
 import { finalizeReport, makeReport, nodeKey, ruleIssue } from '../shared/report';
@@ -17,6 +17,8 @@ import { BlockedError, loadEngineSource, KeyboardPlan, PhonePlan, scanHtml } fro
 import type { Sheet } from './source';
 import { inspectPdf, pdfProblems, type PdfFacts } from './pdf';
 import { frameMark } from '../shared/vendor';
+import { RULES } from '../engine/rules';
+import { SEVERITY_INFO } from '../shared/types';
 
 export type Scope = 'site' | 'folder' | 'page' | 'links';
 
@@ -150,6 +152,62 @@ const HAS_SCRIPT = /<script\b(?![^>]*\btype=["']?(?:application\/(?:ld\+)?json|t
 type FrameResult = { found: Issue[] } | { why: 'scripts' | 'unreachable' | 'elsewhere' };
 /** Rules of thumb for the hidden window a script-built tool is checked in, when the frame gives no size. */
 const TOOL_WINDOW = { width: 480, height: 720 };
+/** Most places kept for one rule, and in all, from one tool checked in a window of its own. */
+const TOOL_MAX_PER_RULE = 25;
+const TOOL_MAX_PLACES = 150;
+
+/** The size a frame's tag asks for ('width="420"'), not a percentage and not part of another word or the address. */
+function frameSize(tag: string, name: 'width' | 'height', fallback: number): number {
+  const plain = tag.replace(/\b(?:src|srcdoc|data-[\w-]+)\s*=\s*(?:"[^"]*"|'[^']*'|\S+)/gi, '');
+  const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*["']?(\\d{2,4})(?=["'\\s>]|$)`, 'i').exec(plain) ?? new RegExp(`style\\s*=\\s*["'][^"']*?(?:^|[;\\s"'])${name}\\s*:\\s*(\\d{2,4})px`, 'i').exec(plain);
+  return Number(m?.[1]) || fallback;
+}
+
+/**
+ * What a tool said about itself, made safe to use. The tool's scripts ran next to the
+ * checker, so the answer is a claim, not a fact. Only where each finding is (selector,
+ * HTML, note) is taken from it, cut to size. What the finding is called, why it matters,
+ * how to fix it and which standard it breaks come from the app's own tables, and only for
+ * rules the app knows. So a tool can at worst be wrong about itself; it cannot put its own
+ * words into the report, the fix plan or the email.
+ */
+async function trustedFindings(claimed: unknown): Promise<Issue[]> {
+  if (!Array.isArray(claimed)) return [];
+  const { axeCatalogue } = await import('../engine/axeMeta');
+  const axeRules = axeCatalogue();
+  const text = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
+  const out: Issue[] = [];
+  const taken = new Set<string>();
+  let places = 0;
+  for (const raw of claimed.slice(0, 200)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const c = raw as Record<string, unknown>;
+    const rule = text(c.rule, 80);
+    if (!rule || taken.has(rule) || !Array.isArray(c.nodes) || c.kind !== 'violation') continue;
+    const nodes: IssueNode[] = [];
+    for (const n of c.nodes.slice(0, TOOL_MAX_PER_RULE)) {
+      if (!n || typeof n !== 'object' || places >= TOOL_MAX_PLACES) continue;
+      const m = n as Record<string, unknown>;
+      const selector = text(m.selector, 300);
+      if (!selector) continue;
+      const note = text(m.note, 300);
+      nodes.push(note ? { selector, html: text(m.html, 300), note } : { selector, html: text(m.html, 300) });
+      places++;
+    }
+    if (!nodes.length) continue;
+    const own = RULES[rule];
+    const axe = axeRules.get(rule);
+    if (own) {
+      if (own.category !== 'accessibility' || own.kind === 'review') continue;
+      out.push(ruleIssue(rule, nodes));
+    } else if (axe) {
+      const severity = typeof c.severity === 'string' && c.severity in SEVERITY_INFO ? (c.severity as Severity) : 'moderate';
+      out.push({ ...axe, severity, kind: 'violation', nodes });
+    } else continue;
+    taken.add(rule);
+  }
+  return out;
+}
 const MAX_PDF_REFS = 200;
 const MAX_PDF_BYTES = 20 * 1024 * 1024;
 const IP_HOST = /^(\d{1,3}(\.\d{1,3}){3}|\[.*\])$/;
@@ -439,6 +497,8 @@ export class Crawler {
   /** Stops and keeps what was found so far. */
   stop() {
     this.stopped = true;
+    // A tool of another company may be open in its hidden window: close it, do not wait for it.
+    if (isDesktop) void call('tool_cancel').catch(() => {});
     this.resume();
   }
 
@@ -612,7 +672,7 @@ export class Crawler {
       const tail = ': test it with the keyboard and a screen reader';
       const start = (node.note ?? '').split(tail)[0];
       if ('why' in got) {
-        const why = got.why === 'scripts' ? (isDesktop ? 'It builds itself with scripts, and the scan could not check it in a window of its own.' : 'It builds itself with scripts, so the scan cannot check it from outside its own page (the desktop app can).') : got.why === 'elsewhere' ? 'Its address leads to another website, so the scan did not check it.' : 'The scan could not open it.';
+        const why = got.why === 'scripts' ? (isDesktop ? 'It builds itself with scripts, and the scan could not check it in a window of its own (it did not load there, or it needs the page around it).' : 'It builds itself with scripts, so the scan cannot check it from outside its own page (the desktop app can).') : got.why === 'elsewhere' ? 'Opened on its own, its address leads to another page, so the scan did not check it.' : 'The scan could not open it.';
         node.note = `${start}. ${why} Test it with the keyboard and a screen reader`;
         continue;
       }
@@ -644,32 +704,40 @@ export class Crawler {
     try { if (bareHost(new URL(at).hostname) !== host) return { why: 'elsewhere' }; } catch { return { why: 'unreachable' }; }
     // Accessibility only, and nothing that is about a whole page or a whole site.
     const s: ScanSettings = { ...this.settings, categories: ['accessibility'], bestPractices: false, checkLinks: false, phone: false, pdfs: false, runScripts: false };
-    let page: PageResult;
+    let found: Issue[];
     if (HAS_SCRIPT.test(res.html)) {
       // A tool that builds itself with scripts only works at its own address. The locked-down
       // frame cannot give it that, so the desktop app opens it in a window of its own (off the
       // screen) and runs the same checker there.
       if (!isDesktop) return { why: 'scripts' };
-      const size = (name: string, fallback: number) => Number(new RegExp(`\\b${name}=["']?(\\d{2,4})(?!%)`, 'i').exec(tag)?.[1]) || fallback;
       const raw = await call<string>('tool_check', {
         url,
-        width: size('width', TOOL_WINDOW.width),
-        height: size('height', TOOL_WINDOW.height),
+        width: frameSize(tag, 'width', TOOL_WINDOW.width),
+        height: frameSize(tag, 'height', TOOL_WINDOW.height),
         options: JSON.stringify({ settings: s, focusCheck: true, keyboard: s.keyboard !== 'off' }),
       }).catch(() => null);
-      let got: { url?: string; page?: PageResult; error?: string } | null = null;
+      let got: { url?: unknown; page?: { issues?: unknown; error?: unknown } } | null = null;
       try { got = raw ? JSON.parse(raw) : null; } catch { got = null; }
-      if (!got?.page || got.page.error) return { why: 'scripts' };
-      // The tool took the window somewhere else: what is there is not this company's tool.
-      try { if (bareHost(new URL(got.url ?? at).hostname) !== host) return { why: 'elsewhere' }; } catch { return { why: 'scripts' }; }
-      page = got.page;
+      if (!got || typeof got !== 'object' || !got.page || typeof got.page !== 'object' || got.page.error) {
+        // It did not load or did not answer: the company's other tools are not tried either.
+        this.deadFrameHosts.add(host);
+        return { why: 'scripts' };
+      }
+      // The tool took the window to another page (some do when they are not inside a page):
+      // what is there is not the tool as visitors get it.
+      try {
+        const ended = new URL(typeof got.url === 'string' ? got.url : '');
+        const asked = new URL(at);
+        if (bareHost(ended.hostname) !== host || ended.pathname.replace(/\/+$/, '') !== asked.pathname.replace(/\/+$/, '')) return { why: 'elsewhere' };
+      } catch { return { why: 'scripts' }; }
+      found = await trustedFindings(got.page.issues);
     } else {
       if (isDesktop) await this.loadCss(res.html, at);
-      page = await scanHtml(res.html, at, s, el, isDesktop ? (href) => this.css.get(href) ?? null : undefined);
+      const page = await scanHtml(res.html, at, s, el, isDesktop ? (href) => this.css.get(href) ?? null : undefined);
       if (page.error) return { why: 'unreachable' };
+      found = page.issues;
     }
-    if (!Array.isArray(page.issues)) return { why: 'scripts' };
-    return { found: page.issues.filter((i) => i.kind === 'violation' && i.category === 'accessibility' && !NOT_FOR_FRAMES.has(i.rule) && !i.rule.startsWith('wcag3-')) };
+    return { found: found.filter((i) => i.kind === 'violation' && i.category === 'accessibility' && !NOT_FOR_FRAMES.has(i.rule) && !i.rule.startsWith('wcag3-')) };
   }
 
   private async getText(url: string): Promise<string | null> {
@@ -1255,7 +1323,8 @@ export class Crawler {
         page.status = res.status;
         page.stats.bytes = res.bytes;
         if (res.cookies?.length && this.settings.categories.includes('privacy')) page.issues.push(...cookieIssues(res.cookies, finalUrl, this.cookiesSeen));
-        await this.addFrameFindings(page);
+        // A tool of another company must never be able to end the scan of the site.
+        await this.addFrameFindings(page).catch(() => {});
         this.interner.intern(page);
         this.handleLinks(finalUrl, item.depth, page.links);
         this.collectPdfs(finalUrl, page.links);

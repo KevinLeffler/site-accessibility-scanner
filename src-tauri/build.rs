@@ -48,6 +48,7 @@ const COMMANDS: &[&str] = &[
     "signin_use",
     "signin_shown",
     "tool_check",
+    "tool_cancel",
 ];
 
 fn main() {
