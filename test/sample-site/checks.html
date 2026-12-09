@@ -18,6 +18,10 @@ p a { color: #333; text-decoration: none; }
 .card { backdrop-filter: blur(4px); }
 .bad-value { color: 12px; background-color: ; }
 .box::before { content: "Opening hours: 9 to 5"; }
+.count::before { content: "128"; }
+a:focus { color: #191970; }
+.cta { background: #0a6; color: #fff; padding: 6px; }
+.cta:focus { color: #fff; outline: 0; }
 ul li:has(a) { margin: 0; }
 .legacy { -webkit-justify-content: center; }
 .oops { margin 4px; }
@@ -32,6 +36,8 @@ div > > p { color: red; }
 <a class="ring" href="/about.html">About</a>
 <div class="card">Card</div>
 <div class="box"></div>
+<div class="count"></div>
+<a class="cta" href="/form.html">Sign the form</a>
 <table>
   <tr><td>Day pass</td><td>$15</td></tr>
   <tr><td>Month</td><td>$60</td></tr>

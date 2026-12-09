@@ -183,13 +183,78 @@ const FOCUS_LOOK = ['outline-style', 'outline-width', 'outline-color', 'outline-
  * changes. When nothing changes, keyboard users cannot see where they are.
  * Focus is put back where it was afterwards.
  */
+/**
+ * Copies every :focus / :focus-visible / :focus-within style rule so it also
+ * applies to a marker attribute, right after the original rule (same
+ * specificity, same place in the cascade). Then the focus look can be read
+ * without real focus: a page in a background window, or in a frame of a
+ * window the person is not using, never matches :focus. A copy of the
+ * browser's own focus ring goes in a lowest-priority layer. Returns a
+ * function that takes every copy out again, and whether any style sheet
+ * could not be read.
+ */
+const FOCUS_MARK = 'data-sitescan-focus';
+const WITHIN_MARK = 'data-sitescan-within';
+function addFocusCopies(): { undo: () => void; unreadable: boolean } {
+  const added: { list: CSSStyleSheet | CSSGroupingRule; rule: CSSRule }[] = [];
+  let unreadable = false;
+  const swap = (sel: string) =>
+    sel
+      .replace(/:focus-within\b/g, `[${WITHIN_MARK}]`)
+      .replace(/:focus-visible\b/g, `[${FOCUS_MARK}]`)
+      .replace(/:focus\b(?!-)/g, `[${FOCUS_MARK}]`);
+  const walk = (list: CSSStyleSheet | CSSGroupingRule) => {
+    for (let i = 0; i < list.cssRules.length; i++) {
+      const r = list.cssRules[i];
+      if (r instanceof CSSStyleRule && /:focus/.test(r.selectorText)) {
+        try {
+          list.insertRule(`${swap(r.selectorText)}{${r.style.cssText}}`, i + 1);
+          added.push({ list, rule: list.cssRules[i + 1] });
+          i++;
+        } catch {
+          /* a selector this browser will not take back */
+        }
+      } else if ('cssRules' in r && !(r instanceof CSSStyleRule)) {
+        try {
+          walk(r as CSSGroupingRule);
+        } catch {
+          /* nothing inside to copy */
+        }
+      }
+    }
+  };
+  for (const sheet of [...document.styleSheets]) {
+    try {
+      walk(sheet);
+    } catch {
+      unreadable = true;
+    }
+  }
+  const ua = document.createElement('style');
+  ua.setAttribute('data-sitescan', '');
+  ua.textContent = `@layer sitescan-browser{:where([${FOCUS_MARK}]){outline:auto 1px -webkit-focus-ring-color}}`;
+  (document.head ?? document.documentElement).prepend(ua);
+  return {
+    unreadable,
+    undo: () => {
+      ua.remove();
+      for (const { list, rule } of added.reverse()) {
+        const i = [...list.cssRules].indexOf(rule);
+        if (i >= 0) list.deleteRule(i);
+      }
+    },
+  };
+}
+
 export function focusShowsNothing(isVisible: (el: Element) => boolean, skip: Set<Element>): { el: Element; note: string }[] {
   const look = (el: Element) => {
     const parts: string[] = [];
     for (const [node, pseudo] of [[el, null], [el, '::before'], [el, '::after'], [el.parentElement, null]] as const) {
       if (!node) continue;
       const cs = getComputedStyle(node, pseudo);
-      for (const p of FOCUS_LOOK) parts.push(cs.getPropertyValue(p));
+      // With no outline style, the outline's width, colour and offset show nothing.
+      const noOutline = cs.outlineStyle === 'none';
+      for (const p of FOCUS_LOOK) parts.push(noOutline && p.startsWith('outline-') ? '' : cs.getPropertyValue(p));
     }
     const r = el.getBoundingClientRect();
     parts.push([r.left, r.top, r.width, r.height].map(Math.round).join(','));
@@ -200,24 +265,49 @@ export function focusShowsNothing(isVisible: (el: Element) => boolean, skip: Set
   const controls = [...document.querySelectorAll<HTMLElement>(FOCUSABLE)]
     .filter((el) => !skip.has(el) && el.tabIndex >= 0 && !(el as HTMLInputElement).disabled && isVisible(el))
     .slice(0, 300);
-  for (const el of controls) {
-    if (out.length >= 20) break;
-    const was = look(el);
+  // Marked focus: works even when the window is not in front.
+  const copies = addFocusCopies();
+  const marked = (el: Element) => {
+    el.setAttribute(FOCUS_MARK, '');
+    const within: Element[] = [];
+    for (let a: Element | null = el; a; a = a.parentElement) {
+      a.setAttribute(WITHIN_MARK, '');
+      within.push(a);
+    }
+    const now = look(el);
+    el.removeAttribute(FOCUS_MARK);
+    for (const a of within) a.removeAttribute(WITHIN_MARK);
+    return now;
+  };
+  // Real focus: only counts when this page really has focus.
+  const real = (el: HTMLElement): string | null => {
     try {
       el.focus({ preventScroll: true });
     } catch {
-      continue;
+      return null;
     }
-    if (document.activeElement !== el) continue;
-    // A text box shows a blinking cursor, but only when there is room to type in it.
-    const now = look(el);
+    const ok = document.activeElement === el && document.hasFocus();
+    const now = ok ? look(el) : null;
     el.blur();
-    if (was === now) out.push({ el, note: 'Nothing about how it looks changes when it gets keyboard focus (no outline, colour or underline)' });
-  }
+    return now;
+  };
   try {
-    before?.focus({ preventScroll: true });
-  } catch {
-    /* nothing to put back */
+    for (const el of controls) {
+      if (out.length >= 20) break;
+      const was = look(el);
+      if (marked(el) !== was) continue;
+      // A style sheet we could not read may hold the focus look: then only real focus can tell.
+      const r = real(el);
+      if (r !== null ? r !== was : copies.unreadable) continue;
+      out.push({ el, note: 'Nothing about how it looks changes when it gets keyboard focus (no outline, colour or underline)' });
+    }
+  } finally {
+    copies.undo();
+    try {
+      before?.focus({ preventScroll: true });
+    } catch {
+      /* nothing to put back */
+    }
   }
   return out;
 }
@@ -253,7 +343,8 @@ export function extraChecks(add: Add, nodes: Nodes, isVisible: (el: Element) => 
       const c = getComputedStyle(el, pseudo).content;
       if (!c || c === 'none' || c === 'normal') continue;
       const words = [...c.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1].replace(/\\[0-9a-f]{1,6}\s?/gi, ' ')).join(' ');
-      if (/\p{L}{2,}/u.test(words.replace(/[-]/g, '')) && isVisible(el)) {
+      // Letters or numbers (a price, a count, a year are content too).
+      if (/[\p{L}\p{N}]{2,}/u.test(words.replace(/[-]/g, '')) && isVisible(el)) {
         cssText.push({ el, note: `${pseudo} adds "${words.trim().slice(0, 60)}"` });
         break;
       }

@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Focus test page</title>
+<style>
+body { color: #222; background: #fff; }
+a:focus { color: #191970; }
+.cta { background: #0a6; color: #fff; padding: 6px; }
+.cta:focus { color: #fff; outline: 0; }
+.plain { color: #0645ad; }
+.ring:focus-visible { outline: 3px solid #0645ad; }
+.count::before { content: "128"; }
+</style>
+</head>
+<body>
+<h1>Focus</h1>
+<p><a class="cta" href="/checks.html">Sign the form</a></p>
+<p><a class="plain" href="/about.html">About us</a></p>
+<p><a class="ring" href="/">Rates</a></p>
+<div class="count"></div>
+</body>
+</html>
