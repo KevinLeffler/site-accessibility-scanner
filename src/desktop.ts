@@ -17,6 +17,10 @@ export const appVersion = __APP_VERSION__;
 /** Tip jar for people who want to say thanks. */
 export const supportUrl = 'https://ko-fi.com/kevinleffler';
 export const releasesUrl ='https://github.com/KevinLeffler/site-accessibility-scanner/releases';
+/** GitHub's "new issue" page with our problem form, version and computer already filled in. */
+export const reportProblemUrl =
+  'https://github.com/KevinLeffler/site-accessibility-scanner/issues/new?' +
+  new URLSearchParams({ template: 'problem.yml', version: appVersion + (isDesktop ? '' : ' (browser preview)'), system: osName }).toString();
 
 /** Opens a web address in the computer's own browser. The app window cannot open
  *  new tabs, so in the desktop app every outside link goes through here. */

@@ -1,0 +1,35 @@
+name: Report a problem
+description: Something in the app does not work, or a check looks wrong.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to tell us. Everything you write here is public, so leave out passwords, private addresses and customer details.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Tell us what you did and what went wrong. A screenshot helps a lot (you can paste or drag it in here).
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+  - type: input
+    id: site
+    attributes:
+      label: Website address (optional)
+      description: Only if the problem is about one site and you are OK with sharing it publicly.
+      placeholder: https://example.com/
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Filled in for you when you use the button in the app. Otherwise it is in the bottom-right corner of the app.
+  - type: input
+    id: system
+    attributes:
+      label: Computer
+      description: Windows, Mac or Linux.
