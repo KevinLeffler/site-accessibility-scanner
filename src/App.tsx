@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { go, Icon, ToastProvider, useRoute } from './ui/common';
 import { ScanProvider, useScan } from './scan/controller';
 import { SCOPE_LABEL, type Scope } from './scan/crawler';
-import { isDesktop } from './desktop';
+import { appVersion, isDesktop, releasesUrl } from './desktop';
 import { HomeView } from './views/HomeView';
 import { ScanProgressView } from './views/ScanProgressView';
 import { OptionsView } from './views/OptionsView';
@@ -241,6 +241,9 @@ function StatusBar() {
       </span>
       {scan.running && <span className="status-meta">{SCOPE_LABEL[scan.scope] && scan.scanType}</span>}
       <span className="status-bar" aria-hidden="true"><i style={{ width: (scan.running ? pct : 0) + '%' }} /></span>
+      <a className="status-version" href={`${releasesUrl}/tag/v${appVersion}`} target="_blank" rel="noreferrer">
+        Version {appVersion}<span className="sr-only"> (opens in your browser)</span>
+      </a>
     </footer>
   );
 }

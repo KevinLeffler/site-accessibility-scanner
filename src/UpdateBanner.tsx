@@ -6,6 +6,7 @@ import { check, type Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { Icon } from './ui/common';
 import { useScan } from './scan/controller';
+import { releasesUrl } from './desktop';
 
 const SKIP_KEY = 'sitescan.skipUpdate';
 
@@ -64,7 +65,7 @@ export function UpdateBanner({ update, onClose }: { update: Update; onClose: () 
       </span>
       {state !== 'busy' && (
         <>
-          <a className="btn btn-ghost btn-sm" href="https://github.com/KevinLeffler/site-accessibility-scanner/releases/latest" target="_blank" rel="noreferrer">What's new</a>
+          <a className="btn btn-ghost btn-sm" href={`${releasesUrl}/tag/v${update.version}`} target="_blank" rel="noreferrer">What's new</a>
           <button type="button" className="btn btn-primary btn-sm" onClick={install} disabled={scan.running}>
             {state === 'failed' ? 'Try again' : 'Update now'}
           </button>

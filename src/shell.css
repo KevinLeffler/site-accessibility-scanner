@@ -37,6 +37,8 @@ body { overflow: hidden; }
 .statusbar { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; padding: 0 12px; background: #0b0e13; border-top: 1px solid var(--line); font-size: 0.8rem; color: var(--muted); white-space: nowrap; overflow: hidden; }
 .status-text { overflow: hidden; text-overflow: ellipsis; }
 .status-bar { width: 110px; height: 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--bg-2); flex: none; overflow: hidden; }
+.status-version { color: var(--muted); text-decoration: none; flex: none; }
+.status-version:hover, .status-version:focus-visible { color: var(--text, #fff); text-decoration: underline; }
 .status-bar i { display: block; height: 100%; background: var(--good); transition: width 0.4s; }
 
 .shell.preview { grid-template-rows: auto 58px 1fr 28px; }

@@ -13,6 +13,28 @@ export function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T>
   return invoke<T>(cmd, args);
 }
 
+export const appVersion = __APP_VERSION__;
+export const releasesUrl = 'https://github.com/KevinLeffler/site-accessibility-scanner/releases';
+
+/** Opens a web address in the computer's own browser. The app window cannot open
+ *  new tabs, so in the desktop app every outside link goes through here. */
+export function openWeb(url: string) {
+  if (!/^https?:\/\//i.test(url)) return;
+  if (isDesktop) void invoke('open_url', { url }).catch(() => {});
+  else window.open(url, '_blank', 'noopener');
+}
+
+/** Sends every click on an outside link to the computer's browser. */
+export function catchOutsideLinks() {
+  if (!isDesktop) return;
+  document.addEventListener('click', (e) => {
+    const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+    if (!a || !/^https?:\/\//i.test(a.href) || a.origin === location.origin) return;
+    e.preventDefault();
+    openWeb(a.href);
+  });
+}
+
 export interface FetchResult {
   status: number;
   finalUrl: string;

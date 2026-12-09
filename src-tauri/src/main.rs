@@ -109,6 +109,21 @@ fn open_folder(app: State<'_, App>, sub: Option<String>) -> Result<(), String> {
     std::process::Command::new(opener).arg(&p).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Opens a web address in the computer's own browser. Only http and https,
+/// and never anything a shell could read as more than one argument.
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    let lower = url.to_ascii_lowercase();
+    if !(lower.starts_with("https://") || lower.starts_with("http://"))
+        || url.len() > 2000
+        || url.chars().any(|c| c.is_control() || c.is_whitespace() || c == '"')
+    {
+        return Err("Not a web address.".into());
+    }
+    let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    std::process::Command::new(opener).arg(&url).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// "Save as" box, then writes the file. Returns the chosen path, or None if cancelled.
 #[tauri::command]
 async fn save_text_as(window: tauri::Window, name: String, content: String) -> Result<Option<String>, String> {
@@ -247,6 +262,7 @@ fn main() {
             checkpoint_clear,
             data_folder,
             open_folder,
+            open_url,
             save_text_as,
             open_text_file,
             email_settings_load,
