@@ -377,6 +377,8 @@ export class Crawler {
   private sitemapsRead = false;
   /** The sitemap being read in the background. */
   private sitemapJob: Promise<void> | null = null;
+  /** How often each page got "too many requests" (it is asked for again, up to 3 times). */
+  private busyTries = new Map<string, number>();
   /** Pages only the sitemap lists, used after the linked pages when there is a page limit. */
   private later: string[] = [];
   /** The saved sign-in this scan is using right now (desktop app). */
@@ -575,7 +577,8 @@ export class Crawler {
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const base = (() => { try { return new URL(doc.querySelector('base[href]')?.getAttribute('href') ?? pageUrl, pageUrl).href; } catch { return pageUrl; } })();
     const hrefs = [...doc.querySelectorAll('link[rel~="stylesheet"][href]')].map((l) => { try { return new URL(l.getAttribute('href')!, base).href; } catch { return ''; } }).filter((h) => h && !this.css.has(h));
-    for (const href of hrefs.slice(0, 20)) {
+    // Every style sheet, so the page is checked as it really looks (a safety limit for odd sites).
+    for (const href of hrefs.slice(0, 100)) {
       const text = await call<string | null>('fetch_text', { url: href }).catch(() => null);
       // Kept until a page of the site that links the file has had it checked. The oldest go first.
       if (text != null && !this.sheetsChecked.has(href)) {
@@ -1281,6 +1284,16 @@ export class Crawler {
         inflight.delete(item.url);
         await this.gate();
         if (this.stopped) break;
+        // The site is busy ("too many requests"): the page goes to the back of the line and is
+        // asked for again later, instead of being reported as broken.
+        if (res.status === 429 || res.status === 503) {
+          const tries = (this.busyTries.get(item.url) ?? 0) + 1;
+          this.busyTries.set(item.url, tries);
+          if (tries <= 3) {
+            this.queue.push(item);
+            continue;
+          }
+        }
         this.report.linkStatus![item.url] = res.status ? { status: res.status } : { status: 0, note: res.error ?? 'could not connect' };
         const first = !firstDone;
         firstDone = true;

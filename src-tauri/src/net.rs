@@ -223,6 +223,18 @@ impl Net {
         p.good = 0;
     }
 
+    /// The site asked for a break: slow down, and send it nothing at all for `pause`.
+    async fn hold_site(&self, url: &str, pause: Duration) {
+        self.slow_down().await;
+        let host = url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
+        let mut p = self.pace.lock().await;
+        let until = Instant::now() + pause;
+        let slot = p.next.entry(host).or_insert(until);
+        if *slot < until {
+            *slot = until;
+        }
+    }
+
     /// A good answer. After enough in a row, a slowed-down scan goes back toward the chosen speed.
     async fn went_well(&self) {
         let mut p = self.pace.lock().await;
@@ -255,15 +267,16 @@ impl Net {
                 .await;
             match res {
                 Ok(r) if (r.status().as_u16() == 429 || r.status().as_u16() == 503) && attempt < 3 => {
-                    self.slow_down().await;
                     let after = r
                         .headers()
                         .get("retry-after")
                         .and_then(|v| v.to_str().ok())
                         .and_then(|v| v.trim().parse::<u64>().ok())
                         .unwrap_or(wait)
-                        .min(120);
-                    tokio::time::sleep(Duration::from_secs(after)).await;
+                        .min(300);
+                    // The whole site waits, not just this request: asking for other pages and
+                    // files in the meantime keeps the site saying "too many requests".
+                    self.hold_site(url, Duration::from_secs(after)).await;
                     wait *= 3;
                 }
                 Ok(r) => {
@@ -420,6 +433,20 @@ mod tests {
         let order = order.lock().unwrap().clone();
         let at = order.iter().position(|x| x == "page").unwrap();
         assert!(at <= 1, "the page had to wait behind link checks: {order:?}");
+    }
+
+    /// "Too many requests" pauses the whole site: pages and link checks both wait.
+    #[tokio::test]
+    async fn a_push_back_pauses_the_whole_site() {
+        let net = Net::new();
+        net.set_speed(20.0).await;
+        net.hold_site(SITE, Duration::from_millis(600)).await;
+        let t = Instant::now();
+        net.wait_turn(&format!("{SITE}file.jpg"), Turn::Spare).await;
+        assert!(t.elapsed() >= Duration::from_millis(550), "a link check went during the pause");
+        let t = Instant::now();
+        net.wait_turn("https://other.example.org/", Turn::Page).await;
+        assert!(t.elapsed() < Duration::from_millis(100), "another website had to wait too");
     }
 
     /// After the site pushes back, enough good answers bring the chosen speed back.
