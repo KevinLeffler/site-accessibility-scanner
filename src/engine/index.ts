@@ -25,7 +25,18 @@ export interface EngineOptions {
   phoneDeep?: boolean;
   /** Asks the app to make the page this wide (null = back to normal). False when nothing can resize it. */
   resize?: (width: number | null) => Promise<boolean>;
+  /**
+   * The app checks a page in two frames at once. 'main': everything a wide screen shows
+   * (this frame is never resized, so the view of it does not jump). 'sizes': only the checks
+   * at other screen sizes. Not set: one frame does both, one after the other.
+   */
+  part?: 'main' | 'sizes';
+  /** In the 'sizes' frame on a page that gets the full checks (phoneDeep): the other widths to look at before the phone width. */
+  sizes?: number[];
 }
+
+/** The other screen sizes (see OTHER_WIDTHS in scan/runner.ts): a small laptop and a tablet. */
+const sizeName = (w: number) => (w >= 1000 ? 'small laptop' : 'tablet');
 
 /** One run of the accessibility engine. The main run has no limits. */
 interface AxePass {
@@ -261,17 +272,31 @@ async function checkHiddenParts(settings: ScanSettings, issues: Issue[]): Promis
  * (the menu button, the phone menu) and for buttons that become too small to tap.
  */
 async function phoneChecks(settings: ScanSettings, opts: EngineOptions, wide: WeakSet<Element> | null, issues: Issue[]): Promise<Issue[]> {
+  return widthChecks(settings, opts, PHONE_WIDTH, wide, issues);
+}
+
+/**
+ * The page at another screen width. At the phone width: always the sideways-scroll check.
+ * At the phone width and at the other widths (a small laptop, a tablet), on a few pages of
+ * each layout: the full checks, for what only shows at that width and for what gets too small.
+ */
+async function widthChecks(settings: ScanSettings, opts: EngineOptions, width: number, wide: WeakSet<Element> | null, issues: Issue[]): Promise<Issue[]> {
   const out: Issue[] = [];
-  if (!opts.resize || !(await opts.resize(PHONE_WIDTH))) return out;
-  if (Math.abs(window.innerWidth - PHONE_WIDTH) > 40) return out; // the page did not change size
+  const phone = width === PHONE_WIDTH;
+  if (!opts.resize || !(await opts.resize(width))) return out;
+  if (Math.abs(window.innerWidth - width) > 40) return out; // the page did not change size
+  const where = phone ? 'On a phone-size screen (320px wide). ' : `On a ${sizeName(width)} screen (${width}px wide). `;
   const sideways = reflowProblems(isVisible);
-  if (sideways.length) out.push(ruleIssue('a11y-reflow', nodes(sideways.map((x) => x.el), noteFrom(sideways))));
+  if (sideways.length) {
+    const note = noteFrom(sideways);
+    out.push(phone ? ruleIssue('a11y-reflow', nodes(sideways.map((x) => x.el), note)) : ruleIssue('compat-sideways-scroll', nodes(sideways.map((x) => x.el), (el) => where + (note(el) ?? ''))));
+  }
   if (opts.phoneDeep && wide) {
-    const have = foundSoFar(issues);
+    const have = foundSoFar([...issues, ...out]);
     out.push(
       ...(await runAxe(settings, {
         failuresOnly: true,
-        where: 'On a phone-size screen (320px wide). ',
+        where,
         keep: (rule, n) => {
           if (have.has(rule + '|' + targetOf(n))) return false;
           if (rule === 'target-size') return true; // things that fit a mouse can be too small for a finger
@@ -676,7 +701,35 @@ function collectLinks(): LinkInfo[] {
 
 // ---------------- public API ----------------
 
+/**
+ * The 'sizes' frame: the same page, looked at only at other screen sizes. On a page that gets
+ * the full checks the frame starts wide (to know what a wide screen shows), goes through the
+ * other widths, and ends at the phone width. On every other page it is at the phone width
+ * from the start, for the sideways-scroll check. Its findings are added to the main frame's.
+ */
+async function scanSizes(opts: EngineOptions): Promise<PageResult> {
+  const t0 = performance.now();
+  document.querySelectorAll('script[data-sitescan]').forEach((s) => s.remove());
+  const settings = { ...DEFAULT_SETTINGS, ...(opts.settings ?? {}) };
+  const issues: Issue[] = [];
+  if (settings.categories.includes('accessibility') && settings.phone !== false && opts.resize) {
+    try {
+      const wide = opts.phoneDeep ? new WeakSet<Element>([...document.querySelectorAll('body *')].filter(isVisible)) : null;
+      if (wide) for (const w of opts.sizes ?? []) issues.push(...(await widthChecks(settings, opts, w, wide, issues)));
+      issues.push(...(await widthChecks(settings, opts, PHONE_WIDTH, wide, issues)));
+    } catch {
+      /* the looks at other sizes must never lose the page's other findings */
+    }
+  }
+  return {
+    url: opts.pageUrl ?? location.href, title: document.title.trim(), scannedAt: new Date().toISOString(), issues, links: [],
+    stats: { elements: 0, images: 0, links: 0, forms: 0, durationMs: Math.round(performance.now() - t0) },
+  };
+}
+
 export async function scanDocument(opts: EngineOptions = {}): Promise<PageResult> {
+  if (opts.part === 'sizes') return scanSizes(opts);
+  if (opts.part === 'main') opts = { ...opts, resize: undefined };
   const t0 = performance.now();
   // Site Accessibility Scanner's own loader scripts must not count as part of the page.
   document.querySelectorAll('script[data-sitescan]').forEach((s) => s.remove());

@@ -81,7 +81,16 @@ const NON_PAGE = /\.(pdf|jpe?g|png|gif|webp|svg|avif|ico|zip|rar|7z|gz|mp4|mp3|w
 
 // ---------- one page in the frame ----------
 
-function prepareHtml(html: string, pageUrl: string, settings: ScanSettings, id: string, inlineCss?: (href: string) => string | null, keyboard = false, phoneDeep = false): string {
+/** The two frames a page is checked in (see EngineOptions.part), and the widths the second one goes through. */
+type Part = 'main' | 'sizes';
+/** Other screen sizes looked at on the pages that get the full phone checks: a small laptop, a tablet. */
+export const OTHER_WIDTHS = [1366, 768];
+/** The wide screen every page is checked and shown at, and the phone screen next to it. */
+export const DESKTOP = { width: 1920, height: 1080 };
+export const PHONE = { width: 320, height: 693 };
+const heightFor = (w: number) => (w <= 400 ? PHONE.height : w <= 800 ? 1024 : w <= 1400 ? 768 : DESKTOP.height);
+
+function prepareHtml(html: string, pageUrl: string, settings: ScanSettings, id: string, inlineCss?: (href: string) => string | null, keyboard = false, phoneDeep = false, part?: Part): string {
   const hadDoctype = /^\s*(<!--[\s\S]*?-->\s*)*<!doctype/i.test(html);
   const doc = new DOMParser().parseFromString(html, 'text/html');
   // Disarm what could run or navigate inside the sandbox.
@@ -137,7 +146,7 @@ function prepareHtml(html: string, pageUrl: string, settings: ScanSettings, id: 
   // Trying keyboard focus inside the page can pull focus out of the app; skip it while someone is typing.
   const el = document.activeElement;
   const typing = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement;
-  const opts = JSON.stringify({ pageUrl, settings, focusCheck: !typing, keyboard, phoneDeep }).replace(/</g, '\\u003c');
+  const opts = JSON.stringify({ pageUrl, settings, focusCheck: !typing && part !== 'sizes', keyboard, phoneDeep, part, sizes: part === 'sizes' && phoneDeep ? OTHER_WIDTHS : undefined }).replace(/</g, '\\u003c');
   const boot = doc.createElement('script');
   // The desktop app puts the checker straight into the page (no extra request);
   // the browser version loads it by address.
@@ -180,18 +189,29 @@ export async function scanHtml(
   const keyboard = plan ? plan.take(layout) : settings.keyboard !== 'off';
   // The full checks on a phone-size screen: a few pages of each layout (every page of a short job).
   const phoneDeep = settings.phone !== false && (phonePlan ? phonePlan.take(layout) : true);
-  let page = await scanInFrame(html, pageUrl, settings, host, inlineCss, keyboard, phoneDeep);
+  // Two frames at once: the wide screen (never resized, so its view does not jump), and next
+  // to it the same page at the phone width, which also goes through the other screen sizes
+  // on the pages that get the full checks.
+  const otherSizes = settings.categories.includes('accessibility') && settings.phone !== false;
+  const both = (s: ScanSettings) =>
+    Promise.all([
+      scanInFrame(html, pageUrl, s, host, inlineCss, keyboard, false, 'main'),
+      otherSizes ? scanInFrame(html, pageUrl, s, host, inlineCss, false, phoneDeep, 'sizes') : null,
+    ]);
+  let [page, sizes] = await both(settings);
   // A page that is almost empty until its scripts run: look again with the scripts on,
   // or most of what visitors see would never be checked.
   if (!page.error && page.needsScripts && !settings.runScripts) {
-    const again = await scanInFrame(html, pageUrl, { ...settings, runScripts: true }, host, inlineCss, keyboard, phoneDeep);
+    const [again, sizesAgain] = await both({ ...settings, runScripts: true });
     if (!again.error && again.stats.elements > page.stats.elements) {
       // Keep the first look's finding that the content only exists after scripts run.
       again.issues.push(...page.issues.filter((i) => i.rule === 'ai-js-only-content'));
       page = again;
+      sizes = sizesAgain;
       page.stats.scripts = true;
     }
   } else if (withScripts && !page.error) page.stats.scripts = true;
+  if (!page.error && sizes && !sizes.error) addOtherSizes(page, sizes, settings);
   delete page.needsScripts;
   page.layout = layout;
   if (page.error) {
@@ -305,6 +325,19 @@ export class PhonePlan {
   }
 }
 
+/** Adds what the looks at other screen sizes found, without what the wide screen already has. */
+function addOtherSizes(page: PageResult, sizes: PageResult, settings: ScanSettings) {
+  const have = new Set(page.issues.flatMap((i) => i.nodes.map((n) => i.rule + '|' + n.selector)));
+  for (const s of sizes.issues) {
+    if (!settings.categories.includes(s.category)) continue;
+    const nodes = s.nodes.filter((n) => !have.has(s.rule + '|' + n.selector));
+    if (!nodes.length) continue;
+    const same = page.issues.find((i) => i.rule === s.rule && i.kind === s.kind);
+    if (same) same.nodes.push(...nodes);
+    else page.issues.push({ ...s, nodes });
+  }
+}
+
 /** <a href> links in the HTML as sent by the server, that the checked page no longer has. */
 function rawLinks(html: string, pageUrl: string, have: LinkInfo[]): LinkInfo[] {
   const known = new Set(have.filter((l) => l.type === 'a').map((l) => stripHash(l.href)));
@@ -342,8 +375,11 @@ function scanInFrame(
   inlineCss?: (href: string) => string | null,
   keyboard = false,
   phoneDeep = false,
+  part: Part = 'main',
 ): Promise<PageResult> {
   const id = newId();
+  // Each frame has its own place on the scan screen: the wide screen, and the phone next to it.
+  host = host.querySelector<HTMLElement>(part === 'sizes' ? '.preview-screen.phone' : '.preview-screen.desktop') ?? host;
   const frame = document.createElement('iframe');
   frame.setAttribute('sandbox', 'allow-scripts');
   frame.setAttribute('title', 'Page being scanned');
@@ -351,11 +387,22 @@ function scanInFrame(
   frame.tabIndex = -1;
   // Starts see-through, so the last page stays on screen until this one has drawn.
   frame.className = 'scan-frame loading';
-  frame.addEventListener('load', () => {
+  const show = () => {
     frame.classList.remove('loading');
     for (const old of host.querySelectorAll('.scan-frame.old')) old.remove();
-  }, { once: true });
-  frame.srcdoc = prepareHtml(html, pageUrl, settings, id, inlineCss, keyboard, phoneDeep);
+  };
+  const setWidth = (w: number | null) => {
+    if (part !== 'sizes') return;
+    const width = w ?? PHONE.width;
+    frame.style.width = width + 'px';
+    frame.style.height = heightFor(width) + 'px';
+  };
+  // The phone frame of a page that gets the full checks starts wide and goes through the
+  // other sizes first. It stays see-through until it is at the phone width.
+  const startsWide = part === 'sizes' && phoneDeep;
+  setWidth(startsWide ? DESKTOP.width : PHONE.width);
+  if (!startsWide) frame.addEventListener('load', show, { once: true });
+  frame.srcdoc = prepareHtml(html, pageUrl, settings, id, inlineCss, keyboard, phoneDeep, part);
   return new Promise<PageResult>((resolve) => {
     const started = Date.now();
     const hadFocus = document.activeElement as HTMLElement | null;
@@ -377,7 +424,10 @@ function scanInFrame(
       // The checker asks for a phone-size page (320px) and later for the normal width back.
       if (e.data.type === 'sitescan:resize') {
         const w = Number(e.data.width);
-        frame.style.width = w >= 200 && w <= 2000 ? w + 'px' : '';
+        if (part === 'sizes') {
+          setWidth(w >= 200 && w <= 2000 ? w : null);
+          if (w === PHONE.width) show();
+        } else frame.style.width = w >= 200 && w <= 2000 ? w + 'px' : '';
         frame.contentWindow?.postMessage({ type: 'sitescan:resized', id }, '*');
         return;
       }

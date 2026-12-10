@@ -289,6 +289,13 @@ export const RULES: Record<string, RuleMeta> = {
     why: 'Phones show a tiny zoomed-out desktop page. Over half of visitors use phones.',
     fix: 'Add <meta name="viewport" content="width=device-width, initial-scale=1"> and make the layout responsive.',
   },
+  'compat-sideways-scroll': {
+    category: 'compatibility', severity: 'moderate',
+    title: 'Page scrolls sideways on a tablet or small laptop',
+    why: 'On a screen this wide, part of the page sticks out past the edge. Visitors with a tablet or a small laptop, and people who zoom in on a bigger screen, have to scroll left and right to see it all.',
+    fix: 'Let the element shrink with the screen: use max-width: 100% and relative widths instead of fixed pixel widths, let long words and addresses wrap (overflow-wrap: anywhere), and give wide tables their own scrolling box.',
+    standards: [],
+  },
   'compat-plugin': {
     category: 'compatibility', severity: 'serious',
     title: 'Uses a browser plugin (Flash, Java, ActiveX)',

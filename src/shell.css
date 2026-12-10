@@ -54,14 +54,22 @@ body { overflow: hidden; }
 
 /* the page being checked */
 .preview-stage.idle { display: none; }
-.preview-stage.full { position: absolute; top: calc(var(--bar-h, 150px) + 34px); left: 24px; right: 24px; bottom: 18px; background: #fff; overflow: hidden; border-radius: 12px; border: 1px solid var(--line-2); }
-.preview-stage.full .preview-host { top: 30px; }
-.preview-addr { position: absolute; inset: 0 0 auto 0; height: 30px; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: #e9edf2; color: #444; font: 12px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.preview-addr::before { content: ''; flex: none; width: 36px; height: 8px; background: radial-gradient(circle, #9aa3ad 3.5px, transparent 4px) 0 0 / 12px 8px repeat-x; }
-.preview-live { position: absolute; right: 10px; bottom: 10px; z-index: 2; background: rgba(17, 21, 27, 0.85); color: #e7ecf2; font-size: 12px; padding: 4px 10px; border-radius: 6px; }
+.preview-stage.full { position: absolute; top: calc(var(--bar-h, 150px) + 28px); left: 24px; right: 24px; bottom: 14px; }
 .preview-stage.mini { position: fixed; right: 18px; bottom: 40px; width: 260px; height: 170px; border-radius: 10px; overflow: hidden; z-index: 30; cursor: pointer; background: #fff; border: 1px solid var(--line-2); box-shadow: var(--shadow); }
 .preview-host { position: absolute; inset: 0; }
-.preview-stage .scan-frame { position: absolute; top: 0; left: 0; width: 1280px; height: calc(100% / var(--scale)); border: 0; transform: scale(var(--scale)); transform-origin: 0 0; pointer-events: none; }
+/* Two screens side by side: a 1920 x 1080 monitor and a 320 wide phone, each drawn at its real size and shrunk to fit. */
+.preview-screen { position: absolute; overflow: hidden; background: #fff; border-radius: 10px; border: 1px solid var(--line-2); }
+.preview-stage.mini .preview-screen { border: 0; border-radius: 0; }
+/* The phone is still checked while the small corner view shows only the wide screen. */
+.preview-stage.mini .preview-screen.phone { opacity: 0; pointer-events: none; }
+.preview-cap { position: absolute; top: 0; height: 26px; display: flex; align-items: center; gap: 7px; font-size: 0.8rem; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.preview-cap b { color: var(--text); font-weight: 650; }
+.preview-cap i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.preview-cap-url { font-family: var(--mono); font-size: 0.72rem; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.preview-cap-more { margin-left: auto; padding-left: 16px; flex: none; }
+.preview-stage .scan-frame { position: absolute; top: 0; left: 0; border: 0; transform: scale(var(--fit)); transform-origin: 0 0; pointer-events: none; }
+.preview-screen.desktop .scan-frame { width: 1920px; height: 1080px; }
+.preview-screen.phone .scan-frame { width: 320px; height: 693px; }
 .preview-stage .scan-frame.loading { opacity: 0; }
 .preview-stage .preview-label { position: absolute; left: 8px; bottom: 8px; z-index: 2; }
 

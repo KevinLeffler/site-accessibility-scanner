@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { go, Icon, ToastProvider, useRoute } from './ui/common';
 import { ScanProvider, useScan } from './scan/controller';
 import { SCOPE_LABEL, type Scope } from './scan/crawler';
+import { DESKTOP, PHONE, OTHER_WIDTHS } from './scan/runner';
 import { appVersion, isDesktop, releasesUrl, reportProblemUrl, supportUrl } from './desktop';
 import { HomeView } from './views/HomeView';
 import { ScanProgressView } from './views/ScanProgressView';
@@ -209,11 +210,17 @@ function Sidebar({ top }: { top: string; reportId?: string }) {
   );
 }
 
-/** The frame pages are checked in. Big under the scan bar, small in a corner elsewhere. */
+/** Room for the one-line caption over each screen, and the gap between the two screens. */
+const CAPTION = 28;
+const GAP = 18;
+
+/** The frames pages are checked in. Big under the scan bar, small in a corner elsewhere. */
 function PreviewStage({ mini }: { mini: boolean }) {
   const scan = useScan();
   const ref = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(0.5);
+  // The two screens: each is drawn at its real size (a 1920 x 1080 monitor, a 320 wide phone)
+  // and shrunk to fit, so the layout is the one a visitor with that screen gets.
+  const [fit, setFit] = useState({ h: 400, left: 0 });
   useEffect(() => {
     scan.registerHost(ref.current);
     return () => scan.registerHost(null);
@@ -221,16 +228,38 @@ function PreviewStage({ mini }: { mini: boolean }) {
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setScale(Math.max(0.15, el.clientWidth / 1280)));
+    const measure = () => {
+      const w = el.clientWidth, h = el.clientHeight;
+      if (mini) return setFit({ h: (w * DESKTOP.height) / DESKTOP.width, left: 0 });
+      // Both screens get the same height: as tall as fits, under their one-line captions.
+      const ratio = DESKTOP.width / DESKTOP.height + PHONE.width / PHONE.height;
+      const height = Math.max(120, Math.min(h - CAPTION, (w - GAP) / ratio));
+      setFit({ h: height, left: Math.max(0, (w - GAP - height * ratio) / 2) });
+    };
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
+    measure();
     return () => ro.disconnect();
-  }, []);
+  }, [mini]);
+  const dw = (fit.h * DESKTOP.width) / DESKTOP.height;
+  const pw = (fit.h * PHONE.width) / PHONE.height;
+  const full = scan.running && !mini;
+  const top = mini ? 0 : CAPTION;
   return (
-    <div className={'preview-stage' + (scan.running ? (mini ? ' mini' : ' full') : ' idle')} aria-hidden="true" style={{ ['--scale' as string]: scale }} onClick={() => mini && scan.running && go('scan')}>
-      {scan.running && !mini && <div className="preview-addr">{scan.stats?.current || scan.label}</div>}
-      <div ref={ref} className="preview-host" />
+    <div className={'preview-stage' + (scan.running ? (mini ? ' mini' : ' full') : ' idle')} aria-hidden="true" onClick={() => mini && scan.running && go('scan')}>
+      <div ref={ref} className="preview-host">
+        {full && (
+          <div className="preview-cap" style={{ left: fit.left, width: dw }}>
+            <i /><b>Desktop</b> {DESKTOP.width} &times; {DESKTOP.height}
+            <span className="preview-cap-url">&middot; {scan.stats?.current || scan.label}</span>
+            <span className="preview-cap-more">Also checked on 3 pages of each layout: <b>Laptop</b> {OTHER_WIDTHS[0]} &middot; <b>Tablet</b> {OTHER_WIDTHS[1]}</span>
+          </div>
+        )}
+        <div className="preview-screen desktop" style={{ left: fit.left, top, width: dw, height: fit.h, ['--fit' as string]: dw / DESKTOP.width }} />
+        {full && <div className="preview-cap" style={{ left: fit.left + dw + GAP, width: pw }}><i /><b>Phone</b> {PHONE.width} wide</div>}
+        <div className="preview-screen phone" style={{ left: fit.left + dw + GAP, top, width: pw, height: fit.h, ['--fit' as string]: pw / PHONE.width }} />
+      </div>
       {scan.running && mini && <span className="preview-label">Scan running. Click to see it.</span>}
-      {scan.running && !mini && <span className="preview-live">Live: the page being checked</span>}
     </div>
   );
 }
