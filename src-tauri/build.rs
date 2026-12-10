@@ -50,6 +50,8 @@ const COMMANDS: &[&str] = &[
     "tool_check",
     "tool_cancel",
     "browser_site",
+    "browser_person_open",
+    "browser_person_done",
 ];
 
 fn main() {

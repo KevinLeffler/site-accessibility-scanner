@@ -67,6 +67,17 @@ body { overflow: hidden; }
 .preview-cap i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .preview-cap-url { font-family: var(--mono); font-size: 0.72rem; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
 .preview-cap-more { margin-left: auto; padding-left: 16px; flex: none; }
+/* Under the two screens: the four screen sizes, with what each found so far. */
+.size-cards { position: absolute; left: 0; right: 0; bottom: 0; min-height: 64px; margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.size-card { background: #141b24; border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; display: flex; flex-direction: column; justify-content: center; gap: 4px; min-width: 0; font-size: 0.82rem; color: var(--muted); }
+.size-card.every { border-color: #1f6b62; background: #0f2a2a; }
+.size-card-head { display: flex; align-items: center; gap: 8px; white-space: nowrap; min-width: 0; }
+.size-card-head svg { flex: none; color: var(--muted); }
+.size-card.every .size-card-head svg { color: var(--accent); }
+.size-card-head b { color: var(--text); font-size: 0.95rem; }
+.size-card-head em { font-style: normal; margin-left: auto; font-size: 0.76rem; overflow: hidden; text-overflow: ellipsis; }
+.size-card-num { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.size-card-num b { color: var(--text); font-size: 1.25rem; font-variant-numeric: tabular-nums; margin-right: 2px; }
 .preview-stage .scan-frame { position: absolute; top: 0; left: 0; border: 0; transform: scale(var(--fit)); transform-origin: 0 0; pointer-events: none; }
 .preview-screen.desktop .scan-frame { width: 1920px; height: 1080px; }
 .preview-screen.phone .scan-frame { width: 320px; height: 693px; }
@@ -92,6 +103,7 @@ body { overflow: hidden; }
 .scanbar-row { display: flex; align-items: center; gap: 8px 24px; flex-wrap: wrap; font-size: 0.88rem; color: #b7c9c6; }
 .scanbar-row b { color: var(--text); font-variant-numeric: tabular-nums; }
 .scanbar-note { color: var(--moderate); }
+.scanbar-note .scanbar-note-btn { padding: 3px 12px; font-size: 0.82rem; margin-left: 6px; }
 .scanbar-more { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; background: transparent; border: 1px solid #1f6b62; color: #cfe0dd; border-radius: 8px; padding: 3px 10px; font: inherit; font-size: 0.82rem; cursor: pointer; }
 .scanbar-more:hover { border-color: var(--accent); color: var(--text); }
 .scanbar-chev { display: inline-flex; transform: rotate(90deg); }

@@ -49,6 +49,8 @@
     "allow-signin-shown",
     "allow-tool-check",
     "allow-tool-cancel",
-    "allow-browser-site"
+    "allow-browser-site",
+    "allow-browser-person-open",
+    "allow-browser-person-done"
   ]
 }

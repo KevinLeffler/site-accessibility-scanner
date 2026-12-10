@@ -81,6 +81,8 @@ export interface PageResult {
     tabStops?: number;
     /** The page was checked with its own scripts running. */
     scripts?: boolean;
+    /** The other screen sizes the page was checked at, each with the problems only that size showed. */
+    sizes?: { laptop?: number; tablet?: number; phone?: number };
   };
   /** The page layout group (pages built from the same template share it). */
   layout?: string;

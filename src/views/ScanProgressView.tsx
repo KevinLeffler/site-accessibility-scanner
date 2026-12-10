@@ -3,6 +3,8 @@ import { useScan } from '../scan/controller';
 import { fmtDuration } from '../scan/crawler';
 import { speedText } from '../shared/types';
 import { go, Icon } from '../ui/common';
+import { call, isDesktop } from '../desktop';
+import { listen } from '@tauri-apps/api/event';
 
 const MORE_KEY = 'sitescan.progressMore';
 
@@ -28,6 +30,38 @@ function siteOf(label: string): string {
 }
 
 const n = (v?: number) => (v ?? 0).toLocaleString();
+
+/**
+ * The site asks for proof that a person is visiting. The scan never answers that itself: the
+ * person opens the check in a window, passes it there, and presses Done.
+ */
+function PersonCheck({ url, onDone }: { url: string; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const done = () => {
+    setOpen(false);
+    void call('browser_person_done').catch(() => {}).finally(onDone);
+  };
+  useEffect(() => {
+    if (!isDesktop) return;
+    // Closing the check window with its X means the same as Done.
+    const off = listen('person-done', () => { setOpen(false); onDone(); });
+    return () => void off.then((f) => f());
+  }, [onDone]);
+  const show = () => {
+    setFailed(false);
+    void call<boolean>('browser_person_open', { url }).then((ok) => (ok ? setOpen(true) : setFailed(true)), () => setFailed(true));
+  };
+  return (
+    <span className="scanbar-note" role="alert">
+      {open ? (
+        <>Pass the check in the window that opened, then <button type="button" className="btn btn-primary scanbar-note-btn" onClick={done}>Done</button></>
+      ) : (
+        <>{siteOf(url)} wants proof that a person is visiting. The scan waits for you. <button type="button" className="btn btn-primary scanbar-note-btn" onClick={show}>Open the check</button>{failed && ' The window could not be opened. Press Resume to try the page again.'}</>
+      )}
+    </span>
+  );
+}
 
 // The scan screen: a bar across the top, with the live page view under it.
 export function ScanProgressView() {
@@ -94,7 +128,9 @@ export function ScanProgressView() {
         <span><b>{fmtDuration(s?.elapsedMs ?? 0)}</b> running</span>
         <span>{s?.remainingMs != null ? <><b>~{fmtDuration(s.remainingMs)}</b> to go</> : 'working out the time left'}</span>
         {s?.slowed && !s.paused && <span className="scanbar-note">The site asked for a break, so the scan slowed down.</span>}
-        {s?.paused && !s.needsSignIn && <span className="scanbar-note">Nothing is lost. Press Resume to carry on.</span>}
+        {s?.paused && !s.needsSignIn && !s.needsPerson && !s.keepsRefusing && <span className="scanbar-note">Nothing is lost. Press Resume to carry on.</span>}
+        {s?.keepsRefusing && <span className="scanbar-note" role="alert">The site refused the last 5 pages, often a sign of bot protection. Press Resume to try again, or Stop and see results.</span>}
+        {s?.needsPerson && <PersonCheck url={s.personUrl ?? ''} onDone={scan.resume} />}
         {s?.needsSignIn && (
           <span className="scanbar-note" role="alert">
             The website signed the scan out. <button type="button" className="linklike" onClick={() => go('options')}>Open Scan options</button>, sign in again, then press Resume.

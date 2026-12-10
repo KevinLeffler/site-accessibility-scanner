@@ -404,7 +404,9 @@ fn main() {
             signin::signin_shown,
             tool::tool_check,
             tool::tool_cancel,
-            browser::browser_site
+            browser::browser_site,
+            browser::browser_person_open,
+            browser::browser_person_done
         ])
         .run(context)
         .expect("error while running Site Accessibility Scanner");

@@ -211,7 +211,7 @@ export async function scanHtml(
       page.stats.scripts = true;
     }
   } else if (withScripts && !page.error) page.stats.scripts = true;
-  if (!page.error && sizes && !sizes.error) addOtherSizes(page, sizes, settings);
+  if (!page.error && sizes && !sizes.error) addOtherSizes(page, sizes, settings, phoneDeep);
   delete page.needsScripts;
   page.layout = layout;
   if (page.error) {
@@ -326,16 +326,24 @@ export class PhonePlan {
 }
 
 /** Adds what the looks at other screen sizes found, without what the wide screen already has. */
-function addOtherSizes(page: PageResult, sizes: PageResult, settings: ScanSettings) {
+function addOtherSizes(page: PageResult, sizes: PageResult, settings: ScanSettings, deep: boolean) {
   const have = new Set(page.issues.flatMap((i) => i.nodes.map((n) => i.rule + '|' + n.selector)));
+  // Which sizes were looked at, and how many problems only each of them showed.
+  const tally: NonNullable<PageResult['stats']['sizes']> = deep ? { laptop: 0, tablet: 0, phone: 0 } : { phone: 0 };
+  const sizeOf = (rule: string, note?: string): keyof typeof tally => {
+    const w = Number(/\((\d+)px wide\)/.exec(note ?? '')?.[1] ?? (rule === 'a11y-reflow' ? PHONE.width : 0));
+    return w >= 1000 ? 'laptop' : w > 400 ? 'tablet' : 'phone';
+  };
   for (const s of sizes.issues) {
     if (!settings.categories.includes(s.category)) continue;
     const nodes = s.nodes.filter((n) => !have.has(s.rule + '|' + n.selector));
     if (!nodes.length) continue;
+    if (s.kind === 'violation') for (const n of nodes) { const k = sizeOf(s.rule, n.note); tally[k] = (tally[k] ?? 0) + 1; }
     const same = page.issues.find((i) => i.rule === s.rule && i.kind === s.kind);
     if (same) same.nodes.push(...nodes);
     else page.issues.push({ ...s, nodes });
   }
+  page.stats.sizes = tally;
 }
 
 /** <a href> links in the HTML as sent by the server, that the checked page no longer has. */

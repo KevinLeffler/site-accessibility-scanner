@@ -17,6 +17,14 @@
 //!   private profile, gone when the window closes. It gets none of the app's commands.
 //! - Anything it cannot do (an address on another website, a failed request) falls back to
 //!   the plain downloader. Scans that use a saved sign-in use the plain downloader only.
+//!
+//! Some sites ask every visitor to prove they are a person (a "verifying your connection"
+//! page, a box to tick). The scan never answers that itself. It stops, and when someone
+//! presses "Open the check", this same window comes on the screen at the page that asked.
+//! That person passes the check by hand, presses Done, and the window goes back out of
+//! sight. The pass the site gave stays in the window, so the scan carries on from there,
+//! at the same speed limit. While the window is on the screen the site's page runs as it
+//! does in any browser.
 
 use crate::net::{FetchResult, LinkStatus, Net};
 use crate::App;
@@ -31,6 +39,9 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 const OPEN_TIMEOUT: Duration = Duration::from_secs(20);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_TEXT: usize = 6 * 1024 * 1024;
+/// Words and code that pages asking "are you a person?" use (as JavaScript). Only looked
+/// at on a refusal (403, 429, 503) that is a web page.
+const CHECK_PAGE: &str = r"/challenge-platform|cf-chl|_cf_chl_opt|cf-turnstile|captcha|px-captcha|datadome|perimeterx|verify(ing)? (that )?you are (a )?human|verifying your connection|are you a robot|press (and|&) hold|just a moment\.\.\./i";
 
 /// The site the window stands at, and the window's name.
 pub struct Site {
@@ -44,6 +55,8 @@ pub struct Site {
 /// back where robots.txt was asked for is stopped before its scripts can run.
 const QUIET: &str = r#"(function () {
   try {
+    // A person is passing the site's check in this window: the page works as in any browser.
+    if (sessionStorage.getItem('__sitescanPerson') === '1') return;
     window.alert = function () {};
     window.confirm = function () { return false; };
     window.prompt = function () { return null; };
@@ -63,6 +76,9 @@ struct Answer {
     content_type: String,
     #[serde(default)]
     retry: String,
+    /// The answer is a page that asks the visitor to prove they are a person.
+    #[serde(default)]
+    check: bool,
     #[serde(default)]
     text: Option<String>,
     #[serde(default)]
@@ -111,6 +127,18 @@ pub async fn browser_site(app: AppHandle, origin: Option<String>) -> Result<Opti
         build = build.owner(&main).map_err(|e| e.to_string())?;
     }
     let win = build.build().map_err(|e| e.to_string())?;
+    // Closing the window while a person check is on the screen means the same as Done.
+    let handle = app.clone();
+    win.on_window_event(move |e| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+            api.prevent_close();
+            let handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = browser_person_done(handle.clone()).await;
+                let _ = tauri::Emitter::emit_to(&handle, "main", "person-done", ());
+            });
+        }
+    });
     // Where does the window stand? Usually at the site asked for. An address that sends
     // visitors on (example.com -> www.example.com) leaves it at that other site: wait a
     // moment for such a move to finish, then take the site it is at.
@@ -164,8 +192,14 @@ async fn request(win: &WebviewWindow, method: &str, url: &str, body: &str) -> Op
     fetch({url}, {{ method: {method}, credentials: 'include', redirect: 'follow' }}).then(function (r) {{
       var out = {{ status: r.status, url: r.url, type: r.headers.get('content-type') || '', retry: r.headers.get('retry-after') || '' }};
       var html = /html/i.test(out.type) || !out.type;
-      if (want === 'none' || (want === 'page' && !html)) {{ try {{ r.body && r.body.cancel(); }} catch (e) {{}} put(out); return; }}
-      return r.text().then(function (t) {{ out.len = t.length; out.text = t.length > {MAX_TEXT} ? (want === 'page' ? t.slice(0, {MAX_TEXT}) : null) : t; put(out); }});
+      // "Prove you are a person": a refusal that says so in a header, or in the page it sends.
+      var refused = r.status === 403 || r.status === 429 || r.status === 503;
+      if (refused && /challenge/i.test(r.headers.get('cf-mitigated') || '')) out.check = true;
+      if (want === 'none' || (want === 'page' && !html && !refused)) {{ try {{ r.body && r.body.cancel(); }} catch (e) {{}} put(out); return; }}
+      return r.text().then(function (t) {{
+        if (refused && html && {CHECK_PAGE}.test(t.slice(0, 200000))) out.check = true;
+        out.len = t.length; out.text = t.length > {MAX_TEXT} ? (want === 'page' ? t.slice(0, {MAX_TEXT}) : null) : t; put(out);
+      }});
     }}).catch(function (e) {{ put({{ error: String(e && e.message || e) }}); }});
   }} catch (e) {{ put({{ error: String(e && e.message || e) }}); }}
   return 'started';
@@ -222,6 +256,10 @@ async fn send(app: &AppHandle, net: &Net, method: &str, url: &str, body: &str, s
 /// A page of the site. None = not this window's site, or it could not be done here.
 pub async fn page(app: &AppHandle, net: &Net, url: &str) -> Option<FetchResult> {
     let a = send(app, net, "GET", url, "page", false).await?;
+    if a.check {
+        // Not a page of the site: the site wants a person to prove they are one first.
+        return Some(FetchResult { status: a.status, final_url: url.into(), content_type: a.content_type, bytes: 0, html: None, error: Some("check".into()), cookies: vec![] });
+    }
     let final_url = if a.url.is_empty() { url.to_string() } else { a.url };
     let mut cookies = vec![];
     // The first page: its cookies as its headers give them (see Net::header_cookies). They
@@ -285,6 +323,64 @@ pub async fn probe(app: &AppHandle, net: &Net, url: &str) -> Option<LinkStatus> 
         return Some(LinkStatus { url: url.into(), status: 200, note: Some(format!("answered {} (blocks link checkers)", a.status)) });
     }
     Some(LinkStatus { url: url.into(), status: a.status, note: None })
+}
+
+/// "Open the check": brings the window on the screen at the page that asked for a check, so a
+/// person can pass it. False if there is no window for that page's site.
+#[tauri::command]
+pub async fn browser_person_open(app: AppHandle, url: String) -> Result<bool, String> {
+    let target = crate::signin::web(&url)?;
+    let Some(win) = window_for(&app, target.as_str()).await else { return Ok(false) };
+    // The page must work as in any browser for the person: the window's guard stands aside.
+    crate::tool::ask(&win, "sessionStorage.setItem('__sitescanPerson', '1'); 'ok'".into(), Duration::from_secs(5)).await.ok_or("The window did not answer.")?;
+    win.navigate(target).map_err(|e| e.to_string())?;
+    let host = url::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
+    let _ = win.set_title(&format!("{host} asks you to prove you are a person. Pass the check, then press Done in Site Accessibility Scanner."));
+    if crate::quiet_windows() {
+        crate::show_quietly(&win);
+    } else {
+        let _ = win.set_skip_taskbar(false);
+        let _ = win.set_focusable(true);
+        let _ = win.set_decorations(true);
+        let _ = win.set_size(tauri::LogicalSize::new(1100.0, 820.0));
+        let _ = win.center();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+    Ok(true)
+}
+
+/// Done (or the window was closed): the window goes back out of sight, and back to standing
+/// at the site's robots.txt with its guard on. The pass the site gave stays in it.
+#[tauri::command]
+pub async fn browser_person_done(app: AppHandle) -> Result<(), String> {
+    let (label, origin) = {
+        let state = app.state::<App>();
+        let site = state.browser.lock().await;
+        match site.as_ref() {
+            Some(s) => (s.label.clone(), s.origin.clone()),
+            None => return Ok(()),
+        }
+    };
+    let Some(win) = app.get_webview_window(&label) else { return Ok(()) };
+    crate::hide_for_sure(&win);
+    let _ = win.set_focusable(false);
+    let _ = win.set_skip_taskbar(true);
+    let _ = crate::tool::ask(&win, "sessionStorage.removeItem('__sitescanPerson'); 'ok'".into(), Duration::from_secs(5)).await;
+    let back = crate::signin::web(&format!("{origin}/robots.txt"))?;
+    win.navigate(back).map_err(|e| e.to_string())?;
+    // Wait until it stands at the site again, so the next request goes out from there.
+    let started = Instant::now();
+    while started.elapsed() < OPEN_TIMEOUT {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        let at = crate::tool::ask(&win, "location.origin + '|' + location.pathname + '|' + document.readyState".into(), Duration::from_secs(3)).await;
+        if let Some(Ok(v)) = at.as_deref().map(serde_json::from_str::<String>) {
+            if v.starts_with(&format!("{origin}|/robots.txt|")) && !v.ends_with("loading") {
+                break;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Link checks: addresses of the window's site go through the window, the others through

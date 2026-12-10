@@ -210,9 +210,17 @@ function Sidebar({ top }: { top: string; reportId?: string }) {
   );
 }
 
-/** Room for the one-line caption over each screen, and the gap between the two screens. */
+/** Room for the one-line caption over each screen, the gap between the two screens, and the size cards under them. */
 const CAPTION = 28;
 const GAP = 18;
+const GAP_Y = 12;
+const CARDS = 74;
+const SIZE_CARDS = [
+  { key: 'desktop', name: 'Desktop', width: DESKTOP.width, icon: 'monitor' },
+  { key: 'laptop', name: 'Laptop', width: OTHER_WIDTHS[0], icon: 'laptop' },
+  { key: 'tablet', name: 'Tablet', width: OTHER_WIDTHS[1], icon: 'tablet' },
+  { key: 'phone', name: 'Phone', width: PHONE.width, icon: 'phone' },
+] as const;
 
 /** The frames pages are checked in. Big under the scan bar, small in a corner elsewhere. */
 function PreviewStage({ mini }: { mini: boolean }) {
@@ -233,7 +241,7 @@ function PreviewStage({ mini }: { mini: boolean }) {
       if (mini) return setFit({ h: (w * DESKTOP.height) / DESKTOP.width, left: 0 });
       // Both screens get the same height: as tall as fits, under their one-line captions.
       const ratio = DESKTOP.width / DESKTOP.height + PHONE.width / PHONE.height;
-      const height = Math.max(120, Math.min(h - CAPTION, (w - GAP) / ratio));
+      const height = Math.max(120, Math.min(h - CAPTION - CARDS - GAP_Y, (w - GAP) / ratio));
       setFit({ h: height, left: Math.max(0, (w - GAP - height * ratio) / 2) });
     };
     const ro = new ResizeObserver(measure);
@@ -245,20 +253,43 @@ function PreviewStage({ mini }: { mini: boolean }) {
   const pw = (fit.h * PHONE.width) / PHONE.height;
   const full = scan.running && !mini;
   const top = mini ? 0 : CAPTION;
+  const sizes = scan.stats?.sizes;
+  const phoneOn = scan.stats?.sizesOn !== false;
   return (
-    <div className={'preview-stage' + (scan.running ? (mini ? ' mini' : ' full') : ' idle')} aria-hidden="true" onClick={() => mini && scan.running && go('scan')}>
-      <div ref={ref} className="preview-host">
+    <div className={'preview-stage' + (scan.running ? (mini ? ' mini' : ' full') : ' idle')} onClick={() => mini && scan.running && go('scan')}>
+      <div ref={ref} className="preview-host" aria-hidden="true">
         {full && (
           <div className="preview-cap" style={{ left: fit.left, width: dw }}>
             <i /><b>Desktop</b> {DESKTOP.width} &times; {DESKTOP.height}
             <span className="preview-cap-url">&middot; {scan.stats?.current || scan.label}</span>
-            <span className="preview-cap-more">Also checked on 3 pages of each layout: <b>Laptop</b> {OTHER_WIDTHS[0]} &middot; <b>Tablet</b> {OTHER_WIDTHS[1]}</span>
           </div>
         )}
         <div className="preview-screen desktop" style={{ left: fit.left, top, width: dw, height: fit.h, ['--fit' as string]: dw / DESKTOP.width }} />
         {full && <div className="preview-cap" style={{ left: fit.left + dw + GAP, width: pw }}><i /><b>Phone</b> {PHONE.width} wide</div>}
         <div className="preview-screen phone" style={{ left: fit.left + dw + GAP, top, width: pw, height: fit.h, ['--fit' as string]: pw / PHONE.width }} />
       </div>
+      {full && sizes && (
+        <ul className="size-cards" style={{ top: top + fit.h + GAP_Y }} aria-label="Screen sizes checked">
+          {SIZE_CARDS.map((c) => {
+            const t = sizes[c.key];
+            const every = c.key === 'desktop' || c.key === 'phone';
+            const off = c.key !== 'desktop' && !phoneOn;
+            return (
+              <li key={c.key} className={'size-card' + (every && !off ? ' every' : '')}>
+                <div className="size-card-head">
+                  <Icon name={c.icon} size={22} />
+                  <b>{c.name}</b> <span>{c.width} wide</span>
+                  <em>{off ? 'off' : every ? 'every page' : '3 pages per layout'}</em>
+                </div>
+                <div className="size-card-num">
+                  <b>{t.pages.toLocaleString()}</b> page{t.pages === 1 ? '' : 's'}
+                  {c.key !== 'desktop' && <span> &middot; {t.problems.toLocaleString()} {t.problems === 1 ? 'problem' : 'problems'} only this size shows</span>}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
       {scan.running && mini && <span className="preview-label">Scan running. Click to see it.</span>}
     </div>
   );
