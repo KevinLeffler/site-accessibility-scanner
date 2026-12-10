@@ -52,6 +52,8 @@ export interface LinkInfo {
   html: string;
   /** a = link, img/script/css/iframe/media = loaded resource */
   type: 'a' | 'img' | 'script' | 'css' | 'iframe' | 'media' | 'other';
+  /** A picture that was seen loading on the page: its address works, no link check needed. */
+  loaded?: boolean;
 }
 
 export interface PageResult {

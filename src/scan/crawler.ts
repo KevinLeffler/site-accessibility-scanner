@@ -124,6 +124,11 @@ const NON_PAGE = /\.(pdf|jpe?g|png|gif|webp|svg|avif|ico|bmp|tiff?|zip|rar|7z|gz
 const NOISE_PARAMS = /^(utm_[a-z]+|fbclid|gclid|gbraid|wbraid|msclkid|mc_cid|mc_eid|_ga|_gl|ref|ref_|_pos|_sid|_ss|_psq|_v|variant|srsltid|igshid)$/i;
 const LINK_BATCH = 24;
 const CHECKPOINT_EVERY_MS = 90_000;
+
+/** The file a picture address points at, without the part after "?" (the size asked for). '' = not a picture file. */
+function imageFile(u: URL): string {
+  return /\.(jpe?g|png|gif|webp|avif|svg|bmp|ico)$/i.test(u.pathname) ? u.origin + u.pathname : '';
+}
 /** Most sitemap files read in one scan (a sitemap can point at more sitemaps). */
 const MAX_SITEMAPS = 50;
 const MAX_PDFS = 100;
@@ -347,6 +352,8 @@ export class Crawler {
   private queue: { url: string; depth: number }[] = [];
   private seen = new Set<string>();
   private linkQueue: string[] = [];
+  /** Picture files waiting for a link check; checked after the pages (see takeImageQueue). */
+  private imageQueue: string[] = [];
   private linkSeen = new Set<string>();
   private occ = new Map<string, Occurrence[]>();
   private interner = new NodeInterner();
@@ -443,8 +450,15 @@ export class Crawler {
       for (const p of this.report.pages) this.interner.intern(p);
       this.queue = resume.queue;
       this.seen = new Set(resume.seen);
-      this.linkQueue = resume.linkQueue;
+      const isPicture = (u: string) => { try { return !!imageFile(new URL(u)); } catch { return false; } };
+      this.linkQueue = resume.linkQueue.filter((u) => !isPicture(u));
+      this.imageQueue = resume.linkQueue.filter(isPicture);
       this.linkSeen = new Set(resume.linkSeen);
+      for (const u of this.linkSeen) {
+        let file = '';
+        try { file = imageFile(new URL(u)); } catch { /* not an address */ }
+        if (file && !this.imageFiles.has(file)) this.imageFiles.set(file, u);
+      }
       this.occ = new Map(Object.entries(resume.occ));
       this.elapsedBefore = resume.elapsedMs;
       this.linksDone = this.report.pages.length + Object.keys(this.report.linkStatus ?? {}).length;
@@ -1161,13 +1175,41 @@ export class Crawler {
         }
       }
       if (!this.settings.checkLinks || !this.settings.categories.includes('links')) continue;
+      // Pictures: one that was seen loading on a page needs no link check, and one file is
+      // checked once, however many sizes of it the pages ask for (photo.jpg?width=300, ?width=400).
+      if (l.type === 'img' && !this.linkSeen.has(u)) {
+        const file = imageFile(parsed);
+        if (file) {
+          const known = this.imageFiles.get(file);
+          if (l.loaded) {
+            if (known !== true) this.imagesShown++;
+            this.imageFiles.set(file, true);
+            continue;
+          }
+          if (known === true) continue;
+          if (known) {
+            // Another size of a file that is being checked: if that check fails, this one is listed too.
+            this.remember(u, pageUrl, l);
+            if (this.imageSizes.size < 50_000) this.imageSizes.set(u, known);
+            continue;
+          }
+          this.imageFiles.set(file, u);
+        }
+      }
       this.remember(u, pageUrl, l);
       if (!this.linkSeen.has(u) && !this.seen.has(u)) {
         this.linkSeen.add(u);
-        this.linkQueue.push(u);
+        // Picture files wait until every page is checked: most are seen loading on a later page.
+        (l.type === 'img' && imageFile(parsed) ? this.imageQueue : this.linkQueue).push(u);
       }
     }
   }
+
+  /** Picture files met so far: true = seen loading on a page, or the address its link check runs under. */
+  private imageFiles = new Map<string, string | true>();
+  /** Other sizes of a picture file that is link-checked under another address. */
+  private imageSizes = new Map<string, string>();
+  private imagesShown = 0;
 
   /** Keeps the first few places each address is used, to point at broken ones later. */
   private remember(url: string, page: string, l: LinkInfo) {
@@ -1181,6 +1223,10 @@ export class Crawler {
     while (!this.stopped) {
       await this.gate();
       if (!this.linkQueue.length) {
+        if (this.pagesFinished && this.imageQueue.length) {
+          this.takeImageQueue();
+          continue;
+        }
         if (this.pagesFinished) return;
         await new Promise((r) => setTimeout(r, 400));
         continue;
@@ -1207,6 +1253,20 @@ export class Crawler {
       if (this.phase === 'links') this.status = `Checking links: ${this.linkQueue.length} left`;
       this.emit();
     }
+  }
+
+  /** The pages are done: check the picture files that no page was seen loading. */
+  private takeImageQueue() {
+    for (const u of this.imageQueue) {
+      let file = '';
+      try { file = imageFile(new URL(u)); } catch { /* not an address */ }
+      if (file && this.imageFiles.get(file) === true) {
+        this.linkSeen.delete(u); // seen loading after all: no check, and not a link that was checked
+        this.imagesShown++;
+      } else this.linkQueue.push(u);
+    }
+    this.imageQueue = [];
+    if (this.phase === 'links') this.status = `Checking links: ${this.linkQueue.length} left`;
   }
 
   private pagesFinished = false;
@@ -1388,9 +1448,9 @@ export class Crawler {
       if (!this.stopped && this.signIn?.proven && this.sinceProof && !(await this.signInWorks()))
         await this.dropSignIn('The site ended the sign-in near the end of the scan. Some of the last pages only members see may be missing.');
       this.pagesFinished = true;
-      if (!this.stopped && this.linkQueue.length) {
+      if (!this.stopped && (this.linkQueue.length || this.imageQueue.length)) {
         this.phase = 'links';
-        this.status = `Checking links: ${this.linkQueue.length} left`;
+        this.status = `Checking links: ${this.linkQueue.length + this.imageQueue.length} left`;
         this.emit();
       }
       await Promise.all(linkWorkers);
@@ -1438,6 +1498,12 @@ export class Crawler {
         this.report.notes!.push(`The pages' own scripts ran on ${ran} page${ran === 1 ? '' : 's'}: a few of each layout, and every page that is empty without them. A problem that only shows with scripts on is listed for those pages; other pages of the same layout very likely have it too.`);
     }
     this.report.notes!.push(`Scan took ${fmtDuration(this.stats.elapsedMs)}.`);
+    // A picture file whose check failed: its other sizes are broken too.
+    for (const [size, checked] of this.imageSizes) {
+      const st = this.report.linkStatus![checked];
+      if (st && (st.status >= 400 || st.status === 0)) this.report.linkStatus![size] = st;
+    }
+    if (this.imagesShown) this.report.notes!.push(`${this.imagesShown.toLocaleString()} picture${this.imagesShown === 1 ? ' was' : 's were'} seen loading on the pages, so ${this.imagesShown === 1 ? 'its address was' : 'their addresses were'} not checked a second time.`);
     // Put back the places broken addresses are used, so the report can point at them.
     const byUrl = new Map(this.report.pages.map((p) => [p.url, p]));
     for (const [url, st] of Object.entries(this.report.linkStatus!)) {
@@ -1473,7 +1539,7 @@ export class Crawler {
       // Pages on their way, and members' pages that gave nothing while signed out, are asked for again.
       queue: [...[...this.inflight.values()].map((x) => x.item), ...(this.signIn?.proven ? this.dropped : []), ...this.queue],
       seen: [...this.seen],
-      linkQueue: this.linkQueue,
+      linkQueue: [...this.linkQueue, ...this.imageQueue],
       linkSeen: [...this.linkSeen],
       occ: Object.fromEntries(this.occ),
       elapsedMs: this.stats.elapsedMs,

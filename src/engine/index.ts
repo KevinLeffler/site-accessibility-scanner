@@ -614,12 +614,38 @@ function customChecks(pageUrl: string, settings: ScanSettings, focusCheck = true
   );
 }
 
+/** Pictures that had not loaded yet when the links were read; looked at once more at the end of the checks. */
+let slowPictures: [HTMLImageElement, LinkInfo][] = [];
+
+/** A picture the page has loaded: the file is there. The browser may have picked another
+ *  size of the same file (srcset), which differs only in the part after "?". */
+function pictureShown(el: Element, u: URL): boolean {
+  if (!(el instanceof HTMLImageElement) || !el.complete || !el.naturalWidth || !el.currentSrc) return false;
+  const got = resolve(el.currentSrc, document.baseURI);
+  return !!got && got.origin === u.origin && got.pathname === u.pathname;
+}
+
+/** Pictures still loading when the links were read often have arrived by the end of the checks. */
+function lookAgainAtPictures() {
+  for (const [el, link] of slowPictures) {
+    if (link.loaded) continue;
+    try { if (pictureShown(el, new URL(link.href))) link.loaded = true; } catch { /* keep it as not loaded */ }
+  }
+  slowPictures = [];
+}
+
 function collectLinks(): LinkInfo[] {
+  slowPictures = [];
   const out: LinkInfo[] = [];
   const seen = new Map<string, LinkInfo>();
   // What a link is called: its words, or else its label, tooltip, or the text of its picture.
   const nameOf = (el: Element) =>
     (el.textContent?.trim() || el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('alt') || el.querySelector('img[alt]')?.getAttribute('alt') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  const shown = (el: Element, u: URL, link: LinkInfo) => {
+    if (pictureShown(el, u)) return true;
+    if (el instanceof HTMLImageElement && slowPictures.length < 3000) slowPictures.push([el, link]);
+    return false;
+  };
   const push = (el: Element, url: string | null, type: LinkInfo['type']) => {
     if (!url) return;
     const u = resolve(url, document.baseURI);
@@ -628,12 +654,14 @@ function collectLinks(): LinkInfo[] {
     const key = type + ' ' + u.href;
     const have = seen.get(key);
     if (have) {
+      if (type === 'img' && !have.loaded && shown(el, u, have)) have.loaded = true;
       // A second link to the same address under another name ("Membership", "Cancel membership"): keep both names.
       const name = type === 'a' ? nameOf(el) : '';
       if (name && have.text.length < 200 && !have.text.split(' | ').includes(name)) have.text = have.text ? have.text + ' | ' + name : name;
       return;
     }
     const link: LinkInfo = { href: u.href, text: type === 'a' ? nameOf(el) : '', selector: selectorFor(el), html: snippet(el, 160), type };
+    if (type === 'img' && shown(el, u, link)) link.loaded = true;
     seen.set(key, link);
     out.push(link);
   };
@@ -738,6 +766,7 @@ export async function scanDocument(opts: EngineOptions = {}): Promise<PageResult
   }
   const desc = document.head?.querySelector('meta[name="description" i]')?.getAttribute('content')?.trim();
   const canonical = document.querySelector('link[rel~="canonical" i]')?.getAttribute('href') ?? undefined;
+  lookAgainAtPictures();
   const result: PageResult = {
     url: pageUrl,
     title: document.title.trim(),
