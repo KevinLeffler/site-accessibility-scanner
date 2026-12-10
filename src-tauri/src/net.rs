@@ -40,13 +40,48 @@ pub struct Net {
     cookies: Arc<Cookies>,
     /// Speed limit: the gap between two requests to the same site, and when each site's next may start.
     pace: Mutex<Pace>,
+    waiting: Waiting,
 }
 
 struct Pace {
     gap: Duration,
     chosen: Duration,
     next: std::collections::HashMap<String, Instant>,
+    /// Good answers in a row since the site last pushed back (to speed up again).
+    good: u32,
 }
+
+/// Pages and style sheets waiting for their turn, per site. Link and file checks
+/// only take a turn when none is waiting, so pages are never stuck behind them.
+type Waiting = Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>;
+
+/// Counts one waiting page until it is dropped (also when the request is given up).
+struct InLine(Waiting, String);
+
+impl InLine {
+    fn new(w: &Waiting, host: &str) -> Self {
+        *w.lock().unwrap().entry(host.to_string()).or_insert(0) += 1;
+        InLine(w.clone(), host.to_string())
+    }
+}
+
+impl Drop for InLine {
+    fn drop(&mut self) {
+        if let Some(n) = self.0.lock().unwrap().get_mut(&self.1) {
+            *n = n.saturating_sub(1);
+        }
+    }
+}
+
+/// Who asks: a page (and its style sheets) goes first; link and file checks use the turns left over.
+#[derive(Clone, Copy, PartialEq)]
+enum Turn {
+    Page,
+    Spare,
+}
+
+/// After this many good answers in a row, a slowed-down scan speeds up one step.
+const GOOD_TO_SPEED_UP: u32 = 20;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -112,7 +147,7 @@ impl Net {
             .pool_max_idle_per_host(8)
             .build()
             .expect("http client");
-        Net { client, cookies, pace: Mutex::new(Pace { gap: Duration::from_millis(1000), chosen: Duration::from_millis(1000), next: Default::default() }) }
+        Net { client, cookies, pace: Mutex::new(Pace { gap: Duration::from_millis(1000), chosen: Duration::from_millis(1000), next: Default::default(), good: 0 }), waiting: Default::default() }
     }
 
     /// Throws away every cookie the downloader holds and starts again with these.
@@ -141,28 +176,64 @@ impl Net {
         let mut p = self.pace.lock().await;
         p.gap = gap;
         p.chosen = gap;
+        p.good = 0;
     }
 
     /// Waits for this request's turn under the speed limit. Each website has its own
     /// queue, so checking links to other sites does not slow down your own site's scan.
-    async fn wait_turn(&self, url: &str) {
+    async fn wait_turn(&self, url: &str, turn: Turn) {
         let host = url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
-        let at = {
-            let mut p = self.pace.lock().await;
-            let now = Instant::now();
-            let gap = p.gap;
-            let slot = p.next.entry(host).or_insert(now);
-            let at = if *slot > now { *slot } else { now };
-            *slot = at + gap;
-            at
-        };
-        tokio::time::sleep_until(at.into()).await;
+        if turn == Turn::Page {
+            let _in_line = InLine::new(&self.waiting, &host);
+            let at = {
+                let mut p = self.pace.lock().await;
+                let now = Instant::now();
+                let gap = p.gap;
+                let slot = p.next.entry(host.clone()).or_insert(now);
+                let at = if *slot > now { *slot } else { now };
+                *slot = at + gap;
+                at
+            };
+            tokio::time::sleep_until(at.into()).await;
+            return;
+        }
+        // A spare turn: only when the site's line is empty and no page is waiting. It never
+        // books a turn ahead, so a page that comes along later goes first.
+        loop {
+            let pause = {
+                let mut p = self.pace.lock().await;
+                let now = Instant::now();
+                let gap = p.gap;
+                let busy = self.waiting.lock().unwrap().get(&host).copied().unwrap_or(0) > 0;
+                let slot = p.next.entry(host.clone()).or_insert(now);
+                if !busy && *slot <= now {
+                    *slot = now + gap;
+                    return;
+                }
+                if *slot > now { (*slot - now).min(Duration::from_millis(250)) } else { Duration::from_millis(100) }
+            };
+            tokio::time::sleep(pause).await;
+        }
     }
 
     /// The site pushed back: slow everything down (up to one request every 10 seconds).
     async fn slow_down(&self) {
         let mut p = self.pace.lock().await;
         p.gap = (p.gap * 2).clamp(Duration::from_secs(2), Duration::from_secs(10));
+        p.good = 0;
+    }
+
+    /// A good answer. After enough in a row, a slowed-down scan goes back toward the chosen speed.
+    async fn went_well(&self) {
+        let mut p = self.pace.lock().await;
+        if p.gap <= p.chosen {
+            return;
+        }
+        p.good += 1;
+        if p.good >= GOOD_TO_SPEED_UP {
+            p.good = 0;
+            p.gap = (p.gap / 2).max(p.chosen);
+        }
     }
 
     /// Current gap between requests, so the screen can say when the scanner slowed itself down.
@@ -172,10 +243,10 @@ impl Net {
     }
 
     /// Sends a request, waiting and retrying when the server says "too many requests".
-    async fn send(&self, method: reqwest::Method, url: &str) -> Result<reqwest::Response, String> {
+    async fn send(&self, method: reqwest::Method, url: &str, turn: Turn) -> Result<reqwest::Response, String> {
         let mut wait = 5u64;
         for attempt in 0..4 {
-            self.wait_turn(url).await;
+            self.wait_turn(url, turn).await;
             let res = self
                 .client
                 .request(method.clone(), url)
@@ -195,7 +266,12 @@ impl Net {
                     tokio::time::sleep(Duration::from_secs(after)).await;
                     wait *= 3;
                 }
-                Ok(r) => return Ok(r),
+                Ok(r) => {
+                    if r.status().as_u16() != 429 && r.status().as_u16() != 503 {
+                        self.went_well().await;
+                    }
+                    return Ok(r);
+                }
                 Err(e) if attempt < 1 && (e.is_timeout() || e.is_connect()) => {
                     tokio::time::sleep(Duration::from_secs(3)).await;
                 }
@@ -208,7 +284,7 @@ impl Net {
     /// Downloads a file as bytes (a linked PDF). None if it fails or is over 20 MB.
     pub async fn fetch_bytes(&self, url: &str) -> Option<Vec<u8>> {
         const MAX: usize = 20 * 1024 * 1024;
-        let mut r = self.send(reqwest::Method::GET, url).await.ok()?;
+        let mut r = self.send(reqwest::Method::GET, url, Turn::Spare).await.ok()?;
         if !r.status().is_success() || r.content_length().map_or(false, |n| n > MAX as u64) {
             return None;
         }
@@ -225,7 +301,7 @@ impl Net {
 
     /// Downloads a style sheet (or other small text file). None if it fails or is huge.
     pub async fn fetch_text(&self, url: &str) -> Option<String> {
-        let r = self.send(reqwest::Method::GET, url).await.ok()?;
+        let r = self.send(reqwest::Method::GET, url, Turn::Page).await.ok()?;
         if !r.status().is_success() {
             return None;
         }
@@ -234,7 +310,7 @@ impl Net {
     }
 
     pub async fn fetch_page(&self, url: &str) -> FetchResult {
-        match self.send(reqwest::Method::GET, url).await {
+        match self.send(reqwest::Method::GET, url, Turn::Page).await {
             Err(error) => FetchResult { status: 0, final_url: url.into(), content_type: String::new(), html: None, bytes: 0, error: Some(error), cookies: vec![] },
             Ok(r) => {
                 let status = r.status().as_u16();
@@ -271,7 +347,7 @@ impl Net {
     async fn probe(&self, url: &str) -> LinkStatus {
         let mut last_note = None;
         for method in [reqwest::Method::HEAD, reqwest::Method::GET] {
-            match self.send(method.clone(), url).await {
+            match self.send(method.clone(), url, Turn::Spare).await {
                 Ok(r) => {
                     let s = r.status().as_u16();
                     // Many servers refuse HEAD; ask again with GET before calling it broken.
@@ -308,5 +384,62 @@ fn short_error(e: &reqwest::Error) -> String {
     } else {
         let s = e.to_string();
         s.chars().take(160).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SITE: &str = "https://example.com/";
+
+    /// Link checks never hold up a page: a page asked for later still goes next.
+    #[tokio::test]
+    async fn pages_go_before_link_checks() {
+        let net = Arc::new(Net::new());
+        net.set_speed(5.0).await; // one request every 200 ms
+        let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut jobs = Vec::new();
+        for i in 0..6 {
+            let (net, order) = (net.clone(), order.clone());
+            jobs.push(tokio::spawn(async move {
+                net.wait_turn(&format!("{SITE}file{i}.jpg"), Turn::Spare).await;
+                order.lock().unwrap().push(format!("link{i}"));
+            }));
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let (n, o) = (net.clone(), order.clone());
+        jobs.push(tokio::spawn(async move {
+            n.wait_turn(&format!("{SITE}page"), Turn::Page).await;
+            o.lock().unwrap().push("page".into());
+        }));
+        for j in jobs {
+            j.await.unwrap();
+        }
+        let order = order.lock().unwrap().clone();
+        let at = order.iter().position(|x| x == "page").unwrap();
+        assert!(at <= 1, "the page had to wait behind link checks: {order:?}");
+    }
+
+    /// After the site pushes back, enough good answers bring the chosen speed back.
+    #[tokio::test]
+    async fn speeds_up_again_after_a_push_back() {
+        let net = Net::new();
+        net.set_speed(1.0).await;
+        net.slow_down().await;
+        net.slow_down().await;
+        assert_eq!(net.current_gap_ms().await.0, 4000);
+        for _ in 0..GOOD_TO_SPEED_UP {
+            net.went_well().await;
+        }
+        assert_eq!(net.current_gap_ms().await.0, 2000);
+        for _ in 0..GOOD_TO_SPEED_UP {
+            net.went_well().await;
+        }
+        assert_eq!(net.current_gap_ms().await.0, 1000);
+        for _ in 0..GOOD_TO_SPEED_UP * 3 {
+            net.went_well().await;
+        }
+        assert_eq!(net.current_gap_ms().await.0, 1000, "never faster than the chosen speed");
     }
 }
