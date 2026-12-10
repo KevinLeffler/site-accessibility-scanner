@@ -69,7 +69,7 @@ const QUIET: &str = r#"(function () {
 })();"#;
 
 /// Asks the window for the value of a piece of JavaScript. None = no answer in time.
-async fn ask(win: &WebviewWindow, js: String, wait: Duration) -> Option<String> {
+pub(crate) async fn ask(win: &WebviewWindow, js: String, wait: Duration) -> Option<String> {
     let (tx, rx) = mpsc::channel::<String>();
     win.eval_with_callback(js, move |answer| {
         let _ = tx.send(answer);

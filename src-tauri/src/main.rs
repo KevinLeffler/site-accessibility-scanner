@@ -4,6 +4,7 @@
 // and runs the page checks in a locked-down frame.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod browser;
 mod net;
 mod sched;
 mod signin;
@@ -27,17 +28,25 @@ struct App {
     signin_lock: tokio::sync::Mutex<()>,
     /// One tool of another company is checked at a time (they share one hidden window).
     tool_lock: tokio::sync::Mutex<()>,
+    /// The site whose pages the browser engine downloads, while a scan runs (browser.rs).
+    browser: tokio::sync::Mutex<Option<browser::Site>>,
 }
 
 // ---------------- scanning ----------------
 
 #[tauri::command]
-async fn fetch_page(app: State<'_, App>, url: String) -> Result<net::FetchResult, String> {
+async fn fetch_page(handle: tauri::AppHandle, app: State<'_, App>, url: String) -> Result<net::FetchResult, String> {
+    if let Some(page) = browser::page(&handle, &app.net, &url).await {
+        return Ok(page);
+    }
     Ok(app.net.fetch_page(&url).await)
 }
 
 #[tauri::command]
-async fn fetch_text(app: State<'_, App>, url: String, spare: Option<bool>) -> Result<Option<String>, String> {
+async fn fetch_text(handle: tauri::AppHandle, app: State<'_, App>, url: String, spare: Option<bool>) -> Result<Option<String>, String> {
+    if let Some(text) = browser::text(&handle, &app.net, &url, spare.unwrap_or(false)).await {
+        return Ok(text);
+    }
     Ok(app.net.fetch_text(&url, spare.unwrap_or(false)).await)
 }
 
@@ -48,8 +57,8 @@ async fn fetch_bytes(app: State<'_, App>, url: String) -> Result<tauri::ipc::Res
 }
 
 #[tauri::command]
-async fn check_links(app: State<'_, App>, urls: Vec<String>, concurrency: Option<usize>) -> Result<Vec<net::LinkStatus>, String> {
-    Ok(app.net.check_links(urls, concurrency.unwrap_or(8)).await)
+async fn check_links(handle: tauri::AppHandle, app: State<'_, App>, urls: Vec<String>, concurrency: Option<usize>) -> Result<Vec<net::LinkStatus>, String> {
+    Ok(browser::links(&handle, &app.net, urls, concurrency.unwrap_or(8)).await)
 }
 
 /// Speed limit for downloads and link checks, in requests per second.
@@ -134,8 +143,18 @@ fn open_url(url: String) -> Result<(), String> {
     {
         return Err("Not a web address.".into());
     }
-    let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    std::process::Command::new(opener).arg(&url).spawn().map(|_| ()).map_err(|e| e.to_string())
+    // Windows: not "explorer <address>". Explorer opens a folder window instead of the
+    // browser when the address has a "?" part with "&" in it (the "Report a problem" link).
+    let mut open = if cfg!(windows) {
+        let mut c = std::process::Command::new("rundll32.exe");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    open.arg(&url).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// "Save as" box, then writes the file. Returns the chosen path, or None if cancelled.
@@ -326,6 +345,7 @@ fn main() {
                 signin_for: Mutex::new(None),
                 signin_lock: tokio::sync::Mutex::new(()),
                 tool_lock: tokio::sync::Mutex::new(()),
+                browser: tokio::sync::Mutex::new(None),
             });
             if quiet_windows() {
                 if let Some(main) = app.get_webview_window("main") {
@@ -339,6 +359,7 @@ fn main() {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed) {
                 signin::close_all(window.app_handle());
                 tool::close(window.app_handle());
+                browser::close(window.app_handle());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -382,7 +403,8 @@ fn main() {
             signin::signin_use,
             signin::signin_shown,
             tool::tool_check,
-            tool::tool_cancel
+            tool::tool_cancel,
+            browser::browser_site
         ])
         .run(context)
         .expect("error while running Site Accessibility Scanner");

@@ -1,7 +1,6 @@
 //! Network side of a scan: downloads pages and checks links. Runs in Rust,
 //! so there are no browser cross-site limits and it can run for hours.
 
-use futures::stream::{self, StreamExt};
 use serde::Serialize;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
@@ -223,6 +222,32 @@ impl Net {
         p.good = 0;
     }
 
+    /// The cookies a page's answer sets, read from its headers with one plain request.
+    /// The browser engine cannot tell a cookie sent without SameSite from one sent with
+    /// "Lax", so browser.rs asks here once, for the first page of a scan. Empty if the site
+    /// does not answer the plain downloader.
+    pub async fn header_cookies(&self, url: &str) -> Vec<String> {
+        let ask = self.client.get(url).header("accept", "text/html,application/xhtml+xml,*/*;q=0.8").timeout(Duration::from_secs(10)).send();
+        match ask.await {
+            Ok(r) if r.status().is_success() => cookie_facts(r.headers()),
+            _ => vec![],
+        }
+    }
+
+    /// For the browser-engine downloader (browser.rs), which keeps to the same speed limit:
+    /// wait for a turn, report a push-back, report a good answer.
+    pub async fn turn(&self, url: &str, spare: bool) {
+        self.wait_turn(url, if spare { Turn::Spare } else { Turn::Page }).await;
+    }
+
+    pub async fn pushed_back(&self, url: &str, pause: Duration) {
+        self.hold_site(url, pause).await;
+    }
+
+    pub async fn answered_well(&self) {
+        self.went_well().await;
+    }
+
     /// The site asked for a break: slow down, and send it nothing at all for `pause`.
     async fn hold_site(&self, url: &str, pause: Duration) {
         self.slow_down().await;
@@ -358,7 +383,7 @@ impl Net {
         }
     }
 
-    async fn probe(&self, url: &str) -> LinkStatus {
+    pub async fn probe(&self, url: &str) -> LinkStatus {
         let mut last_note = None;
         for method in [reqwest::Method::HEAD, reqwest::Method::GET] {
             match self.send(method.clone(), url, Turn::Spare).await {
@@ -377,14 +402,6 @@ impl Net {
             }
         }
         LinkStatus { url: url.into(), status: 0, note: last_note.or(Some("could not connect".into())) }
-    }
-
-    pub async fn check_links(&self, urls: Vec<String>, concurrency: usize) -> Vec<LinkStatus> {
-        stream::iter(urls)
-            .map(|u| async move { self.probe(&u).await })
-            .buffer_unordered(concurrency.clamp(1, 16))
-            .collect()
-            .await
     }
 }
 

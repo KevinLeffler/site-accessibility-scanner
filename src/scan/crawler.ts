@@ -379,6 +379,19 @@ export class Crawler {
   private sitemapJob: Promise<void> | null = null;
   /** How often each page got "too many requests" (it is asked for again, up to 3 times). */
   private busyTries = new Map<string, number>();
+  /** The site the browser engine downloads pages of (desktop app), once it was asked to. */
+  private browserSite: string | null | undefined;
+
+  /** Has the app's browser engine download this site's pages, unless it already does. */
+  private async useBrowser() {
+    if (!isDesktop || this.settings.signIn || this.browserSite === this.origin) return;
+    // Asked once per site: at the start, and again if the first page moved the scan
+    // to another address than the window ended up at.
+    if (this.browserSite !== undefined && this.browserAsked === this.origin) return;
+    this.browserAsked = this.origin;
+    this.browserSite = await call<string | null>('browser_site', { origin: this.origin }).catch(() => null);
+  }
+  private browserAsked = '';
   /** Pages only the sitemap lists, used after the linked pages when there is a page limit. */
   private later: string[] = [];
   /** The saved sign-in this scan is using right now (desktop app). */
@@ -1208,11 +1221,17 @@ export class Crawler {
     await loadEngineSource().catch(() => {});
     if (isDesktop) await call('set_speed', { perSecond: this.speed }).catch(() => {});
     await this.startSignIn();
+    await this.useBrowser();
     // The site-wide checks and the sitemap wait for the first page, because the first page
     // can move the whole scan to another address (example.com -> www.example.com).
     let siteIssues: Promise<Issue[]> | null = null;
     let firstDone = this.report.pages.length > 0;
     const startSiteWork = async () => {
+      // From here on the site's pages, style sheets and link checks are asked for by the app's
+      // own browser engine, as a visitor's browser would (see browser.rs). A site's guard that
+      // shuts out other programs after a hundred pages lets a browser carry on. A scan that
+      // uses a saved sign-in keeps the plain downloader, which holds the sign-in.
+      await this.useBrowser();
       siteIssues ??= this.settings.categories.includes('ai') ? this.siteChecks().catch(() => [] as Issue[]) : Promise.resolve([] as Issue[]);
       // The sitemap is read while pages are checked: a big site has many sitemap files,
       // and the first page must not wait for all of them.
@@ -1379,6 +1398,7 @@ export class Crawler {
       clearInterval(tick);
       this.pagesFinished = true;
       if (isDesktop) void call('keep_awake', { on: false }).catch(() => {});
+      if (isDesktop && this.browserSite !== undefined) void call('browser_site', { origin: null }).catch(() => {});
     }
     this.phase = 'saving';
     this.status = 'Building the report...';

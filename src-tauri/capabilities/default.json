@@ -48,6 +48,7 @@
     "allow-signin-use",
     "allow-signin-shown",
     "allow-tool-check",
-    "allow-tool-cancel"
+    "allow-tool-cancel",
+    "allow-browser-site"
   ]
 }
