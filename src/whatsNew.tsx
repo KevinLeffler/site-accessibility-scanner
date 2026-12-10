@@ -1,0 +1,137 @@
+// "What's new": a box shown once after the app updated itself, with what changed.
+// Release notes on GitHub are read by almost nobody before they press "Update now",
+// so anything a person must know (above all: "your score may change") goes here too.
+//
+// EVERY RELEASE: add an entry at the top of WHATS_NEW for the new version, in plain words.
+// Put what changes a person's results first, with important: true.
+
+import { useEffect, useRef, useState } from 'react';
+import { appVersion } from './desktop';
+import { listReports } from './scan/store';
+import { useScan } from './scan/controller';
+import { Icon } from './ui/common';
+
+interface Entry {
+  version: string;
+  items: { title: string; text: string; important?: boolean }[];
+}
+
+/** Newest first. */
+export const WHATS_NEW: Entry[] = [
+  {
+    version: '0.6.0',
+    items: [
+      {
+        title: 'Your score may drop',
+        text: 'The scan now checks four screen sizes instead of two: a monitor, a laptop, a tablet and a phone. It finds problems the old scan could not see. Your site did not get worse: the scan got more thorough. Compare new reports with other new reports.',
+        important: true,
+      },
+      { title: 'Monitor and phone side by side', text: 'While a scan runs you see each page as a full 1920 by 1080 monitor and as a phone, next to each other. Cards under them count the pages and problems for each screen size.' },
+      { title: 'Sites that ask "are you a person?"', text: 'The scan never answers that itself. It stops and asks you. Press Open the check, pass it in the window that opens, then press Done.' },
+      { title: 'Refused is not broken', text: 'A page the site refuses (often bot protection) is listed as refused, never as a broken link.' },
+    ],
+  },
+];
+
+const SEEN_KEY = 'sitescan.seenVersion';
+/** A title ends with a full stop, unless it already ends with a mark of its own. */
+const stop = (t: string) => (/[.?!]["']?$/.test(t) ? t : t + '.');
+/** At most this many versions are shown at once (someone who skipped many updates). */
+const MAX_VERSIONS = 3;
+
+/** -1, 0 or 1, comparing "0.6.0" style version numbers. */
+export function compareVersions(a: string, b: string): number {
+  const pa = a.split('.').map((x) => parseInt(x, 10) || 0);
+  const pb = b.split('.').map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d) return d > 0 ? 1 : -1;
+  }
+  return 0;
+}
+
+/**
+ * What to show now: the entries newer than the version last seen, up to this app's version.
+ * A new install (nothing seen, no reports) shows nothing. Someone who used the app before
+ * this box existed (nothing seen, but reports) gets the latest entries.
+ */
+export function entriesToShow(seen: string | null, hasReports: boolean, current = appVersion, all = WHATS_NEW): Entry[] {
+  if (!seen && !hasReports) return [];
+  return all.filter((e) => compareVersions(e.version, current) <= 0 && (!seen || compareVersions(e.version, seen) > 0)).slice(0, MAX_VERSIONS);
+}
+
+export function WhatsNew() {
+  const scan = useScan();
+  const [show, setShow] = useState<Entry[] | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    // Never over a scheduled scan (nobody is there), and only once the app knows if it is one.
+    if (!scan.launchChecked || scan.scheduled || show) return;
+    const seen = localStorage.getItem(SEEN_KEY);
+    if (seen === appVersion) return;
+    void listReports()
+      .then((r) => r.length > 0, () => false)
+      .then((hasReports) => {
+        const list = entriesToShow(seen, hasReports);
+        if (list.length) setShow(list);
+        else localStorage.setItem(SEEN_KEY, appVersion);
+      });
+  }, [scan.launchChecked, scan.scheduled]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const close = () => {
+    localStorage.setItem(SEEN_KEY, appVersion);
+    setShow([]);
+  };
+
+  useEffect(() => {
+    if (!show?.length) return;
+    const opener = document.activeElement as HTMLElement | null;
+    box.current?.querySelector<HTMLElement>('h2')?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+      if (e.key === 'Tab' && box.current) {
+        const f = [...box.current.querySelectorAll<HTMLElement>('button, a[href]')];
+        if (!f.length) return;
+        if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+        else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      opener?.focus?.();
+    };
+  }, [show]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!show?.length) return null;
+  return (
+    <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <div className="modal whats-new" role="dialog" aria-modal="true" aria-labelledby="wn-h" ref={box}>
+        <div className="modal-head">
+          <div className="grow">
+            <h2 id="wn-h" tabIndex={-1} style={{ outline: 'none' }}><Icon name="sparkle" /> What's new in version {appVersion}</h2>
+            <p className="muted" style={{ margin: 0 }}>The app updated itself. Here is what changed.</p>
+          </div>
+          <button className="btn btn-ghost btn-sm" type="button" onClick={close} aria-label="Close"><Icon name="x" /></button>
+        </div>
+        {show.map((e) => (
+          <section key={e.version} className="whats-new-version" aria-label={'Version ' + e.version}>
+            {show.length > 1 && <h3>Version {e.version}</h3>}
+            {e.items.filter((i) => i.important).map((i) => (
+              <div key={i.title} className="callout warn"><p><b>{stop(i.title)}</b> {i.text}</p></div>
+            ))}
+            <ul>
+              {e.items.filter((i) => !i.important).map((i) => (
+                <li key={i.title}><b>{stop(i.title)}</b> {i.text}</li>
+              ))}
+            </ul>
+          </section>
+        ))}
+        <div className="whats-new-foot">
+          <button className="btn btn-primary" type="button" onClick={close}>Got it</button>
+        </div>
+      </div>
+    </div>
+  );
+}

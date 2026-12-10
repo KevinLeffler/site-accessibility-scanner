@@ -12,6 +12,7 @@ import { ReportsView } from './views/ReportsView';
 import { ScheduleView } from './views/ScheduleView';
 import { GuideView } from './views/GuideView';
 import { UpdateBanner, useUpdate } from './UpdateBanner';
+import { WhatsNew } from './whatsNew';
 
 const INSTALLER = 'download/SiteAccessibilityScanner-setup.exe';
 
@@ -90,6 +91,7 @@ function Shell() {
         <div className="workspace-inner">{view}</div>
       </main>
       <StatusBar />
+      <WhatsNew />
     </div>
   );
 }

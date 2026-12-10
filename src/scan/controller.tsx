@@ -43,6 +43,8 @@ interface Ctx {
   discardUnfinished: () => void;
   registerHost: (el: HTMLDivElement | null) => void;
   scheduled: LaunchJob | null;
+  /** The app knows whether it was started for a scheduled scan (scheduled is then final). */
+  launchChecked: boolean;
   dialogOpen: boolean;
   setDialogOpen: (b: boolean) => void;
 }
@@ -63,6 +65,7 @@ export function ScanProvider({ children }: { children: ReactNode }) {
   const [blocked, setBlocked] = useState<string | null>(null);
   const [unfinished, setUnfinished] = useState<CrawlCheckpoint | null>(null);
   const [scheduled, setScheduled] = useState<LaunchJob | null>(null);
+  const [launchChecked, setLaunchChecked] = useState(!isDesktop);
   const [dialogOpen, setDialogOpen] = useState(true);
   const host = useRef<HTMLDivElement | null>(null);
   const crawler = useRef<Crawler | null>(null);
@@ -168,6 +171,7 @@ export function ScanProvider({ children }: { children: ReactNode }) {
     if (!isDesktop) return;
     (async () => {
       const job = await call<LaunchJob | null>('launch_job').catch(() => null);
+      setLaunchChecked(true);
       if (job) {
         setScheduled(job);
         const st: ScanSettings = { ...loadSettings(), maxPages: job.pages, wcagLevel: (['A', 'AA', 'AAA'].includes(job.level) ? job.level : 'AA') as ScanSettings['wcagLevel'] };
@@ -189,7 +193,7 @@ export function ScanProvider({ children }: { children: ReactNode }) {
     resumeUnfinished: () => unfinished && runCrawl(unfinished.start, unfinished.scope, unfinished.settings, unfinished),
     discardUnfinished: () => { setUnfinished(null); void call('checkpoint_clear').catch(() => {}); },
     registerHost: (el) => { host.current = el; },
-    scheduled, dialogOpen, setDialogOpen,
+    scheduled, launchChecked, dialogOpen, setDialogOpen,
   };
   return <ScanContext.Provider value={value}>{children}</ScanContext.Provider>;
 }

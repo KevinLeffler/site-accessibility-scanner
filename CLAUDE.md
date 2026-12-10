@@ -22,6 +22,14 @@ fixtures, docs or code comments. Use `example.com` and made-up words. Real-site
 scan notes stay outside the repo (outside this folder, or a scratch folder).
 Commits use the GitHub no-reply email, never a business email.
 
+## Every release
+
+- Bump the version in package.json, package-lock.json (2 places), src-tauri/tauri.conf.json and
+  src-tauri/Cargo.toml, then `cargo check` (updates Cargo.lock).
+- Add an entry for the new version at the top of `WHATS_NEW` in `src/whatsNew.tsx`: the box people
+  see once after the update. Anything that changes their results (a score that may drop) goes first,
+  with `important: true`. Almost nobody reads the GitHub release notes before updating.
+
 ## Traps
 
 - `vite build` alone wipes `dist/engine.js` -- always `npm run build`.
