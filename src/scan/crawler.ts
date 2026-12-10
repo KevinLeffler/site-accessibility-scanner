@@ -13,7 +13,7 @@ import { finalizeReport, makeReport, nodeKey, ruleIssue } from '../shared/report
 import { cookieIssues } from './cookies';
 import { NodeInterner, packReport, unpackReport, type PackedReport } from '../shared/pack';
 import { call, isDesktop, type FetchResult, type LinkStatusRow, type SavedSignIn } from '../desktop';
-import { BlockedError, loadEngineSource, KeyboardPlan, PhonePlan, scanHtml } from './runner';
+import { BlockedError, loadEngineSource, KeyboardPlan, PhonePlan, ScriptsPlan, scanHtml } from './runner';
 import type { Sheet } from './source';
 import { inspectPdf, pdfProblems, type PdfFacts } from './pdf';
 import { frameMark } from '../shared/vendor';
@@ -1199,6 +1199,7 @@ export class Crawler {
   private pagesFinished = false;
   private kb?: KeyboardPlan;
   private phonePlan = new PhonePlan();
+  private scriptsPlan?: ScriptsPlan;
 
   async run(): Promise<Report> {
     this.runStarted = Date.now();
@@ -1347,7 +1348,7 @@ export class Crawler {
         // Desktop: fetch the page's style sheets once each (they count toward the speed limit)
         // and put them in the page, so the checker can read every style rule.
         if (isDesktop) await this.loadCss(res.html, finalUrl);
-        const page = await scanHtml(res.html, finalUrl, this.settings, host, isDesktop ? (href) => this.css.get(href) ?? null : undefined, await this.newSheets(res.html, finalUrl), (this.kb ??= new KeyboardPlan(this.settings, this.report.pages)), this.phonePlan);
+        const page = await scanHtml(res.html, finalUrl, this.settings, host, isDesktop ? (href) => this.css.get(href) ?? null : undefined, await this.newSheets(res.html, finalUrl), (this.kb ??= new KeyboardPlan(this.settings, this.report.pages)), this.phonePlan, (this.scriptsPlan ??= new ScriptsPlan(this.settings, this.report.pages)));
         page.status = res.status;
         page.stats.bytes = res.bytes;
         if (res.cookies?.length && this.settings.categories.includes('privacy')) page.issues.push(...cookieIssues(res.cookies, finalUrl, this.cookiesSeen));
@@ -1411,6 +1412,11 @@ export class Crawler {
     if (this.stopped) this.report.notes!.push(`The scan was stopped early after ${this.report.pages.length} pages.`);
     if (this.settings.maxPages > 0 && this.seen.size >= this.settings.maxPages) this.report.notes!.push(`Stopped at the page limit (${this.settings.maxPages} pages). Raise it in Scan options to check more.`);
     if (!isDesktop) this.report.notes!.push('From a browser, links to other sites can only be checked for "does the site answer". The desktop app checks them fully.');
+    if (this.settings.runScripts && !this.settings.scriptsEvery) {
+      const ran = this.report.pages.filter((p) => p.stats.scripts).length;
+      if (ran && ran < this.report.pages.filter((p) => !p.error).length)
+        this.report.notes!.push(`The pages' own scripts ran on ${ran} page${ran === 1 ? '' : 's'}: a few of each layout, and every page that is empty without them. A problem that only shows with scripts on is listed for those pages; other pages of the same layout very likely have it too.`);
+    }
     this.report.notes!.push(`Scan took ${fmtDuration(this.stats.elapsedMs)}.`);
     // Put back the places broken addresses are used, so the report can point at them.
     const byUrl = new Map(this.report.pages.map((p) => [p.url, p]));

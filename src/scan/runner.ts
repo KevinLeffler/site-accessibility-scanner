@@ -40,6 +40,43 @@ export async function loadEngineSource(): Promise<void> {
   engineSource = text.replace(/<\/script/gi, '<\\/script');
 }
 
+/**
+ * Put in front of a page's own scripts. A scan must not change anything on the site or
+ * show up as a visitor: this stops what the scripts try to SEND (visitor counters, ad and
+ * analytics beacons, cart changes). What they only read still works, so pages that build
+ * themselves with scripts are still checked as visitors see them.
+ */
+const QUIET_SCRIPTS = `(function(){
+var T=/(^|\\.)(google-analytics\\.com|analytics\\.google\\.com|doubleclick\\.net|googleadservices\\.com|googlesyndication\\.com|clarity\\.ms|hotjar\\.com|hotjar\\.io|bat\\.bing\\.com|ct\\.pinterest\\.com|analytics\\.tiktok\\.com|px\\.ads\\.linkedin\\.com|tr\\.snapchat\\.com|static-tracking\\.klaviyo\\.com|monorail-edge\\.shopifysvc\\.com|otlp-http-production\\.shopifysvc\\.com|stats\\.wp\\.com|plausible\\.io|matomo\\.cloud|segment\\.io|mixpanel\\.com|amplitude\\.com|fullstory\\.com|sentry\\.io)$/i;
+var W=/\\/(collect|track(ing)?|beacon|analytics|telemetry|monorail|pixel|produce_batch)(\\/|\\.|$)|\\/cart(\\/|\\.|$)|\\/checkouts?(\\/|$)|\\/shopify_pay\\//i;
+function stop(method,url){
+  var u;try{u=new URL(String(url),document.baseURI)}catch(e){return false}
+  if(!/^https?:$/.test(u.protocol))return false;
+  if(T.test(u.hostname)||(/(^|\\.)facebook\\.com$/i.test(u.hostname)&&/^\\/tr\\/?$/.test(u.pathname)))return true;
+  var m=String(method||'GET').toUpperCase();
+  if(m==='GET'||m==='HEAD')return false;
+  if(m!=='POST')return true;
+  return W.test(u.pathname);
+}
+try{navigator.sendBeacon=function(){return true}}catch(e){}
+var f=window.fetch;
+if(f)window.fetch=function(input,init){
+  var url=input&&input.url?input.url:input,method=(init&&init.method)||(input&&input.method)||'GET';
+  if(stop(method,url))return Promise.resolve(new Response(null,{status:204,statusText:'Not sent by the scan'}));
+  return f.apply(this,arguments);
+};
+var X=window.XMLHttpRequest;
+if(X){var open=X.prototype.open,send=X.prototype.send;
+  X.prototype.open=function(method,url){this.__fsStop=stop(method,url);return open.apply(this,arguments)};
+  X.prototype.send=function(){
+    if(!this.__fsStop)return send.apply(this,arguments);
+    var x=this;setTimeout(function(){try{x.dispatchEvent(new ProgressEvent('error'));x.dispatchEvent(new ProgressEvent('loadend'))}catch(e){}},0);
+  };
+}
+var d=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src');
+if(d&&d.set)Object.defineProperty(HTMLImageElement.prototype,'src',{configurable:true,enumerable:d.enumerable,get:d.get,set:function(v){if(stop('GET',v))return;d.set.call(this,v)}});
+})();`;
+
 const NON_PAGE = /\.(pdf|jpe?g|png|gif|webp|svg|avif|ico|zip|rar|7z|gz|mp4|mp3|wav|webm|mov|avi|docx?|xlsx?|pptx?|csv|txt|xml|json|js|css|woff2?|ttf|eot|exe|dmg|apk)$/i;
 
 // ---------- one page in the frame ----------
@@ -79,6 +116,12 @@ function prepareHtml(html: string, pageUrl: string, settings: ScanSettings, id: 
     const b = doc.createElement('base');
     b.href = pageUrl;
     doc.head.prepend(b);
+  }
+  if (settings.runScripts) {
+    const quiet = doc.createElement('script');
+    quiet.setAttribute('data-sitescan', '');
+    quiet.textContent = QUIET_SCRIPTS;
+    doc.head.prepend(quiet); // before every script of the page
   }
   if (inlineCss)
     doc.querySelectorAll('link[rel~="stylesheet"][href]').forEach((l) => {
@@ -128,8 +171,12 @@ export async function scanHtml(
   sheets: Sheet[] = [],
   plan?: KeyboardPlan,
   phonePlan?: PhonePlan,
+  scriptsPlan?: ScriptsPlan,
 ): Promise<PageResult> {
   const layout = layoutKey(html);
+  // The page's own scripts: on a few pages of each layout, unless every page was asked for.
+  const withScripts = settings.runScripts && (scriptsPlan ? scriptsPlan.take(layout) : true);
+  if (!withScripts && settings.runScripts) settings = { ...settings, runScripts: false };
   const keyboard = plan ? plan.take(layout) : settings.keyboard !== 'off';
   // The full checks on a phone-size screen: a few pages of each layout (every page of a short job).
   const phoneDeep = settings.phone !== false && (phonePlan ? phonePlan.take(layout) : true);
@@ -142,8 +189,9 @@ export async function scanHtml(
       // Keep the first look's finding that the content only exists after scripts run.
       again.issues.push(...page.issues.filter((i) => i.rule === 'ai-js-only-content'));
       page = again;
+      page.stats.scripts = true;
     }
-  }
+  } else if (withScripts && !page.error) page.stats.scripts = true;
   delete page.needsScripts;
   page.layout = layout;
   if (page.error) {
@@ -203,6 +251,34 @@ export class KeyboardPlan {
     const mode = this.settings.keyboard ?? 'all';
     if (mode === 'off' || !this.settings.categories.includes('accessibility')) return false;
     if (mode === 'layouts' && ((this.counts.get(layout) ?? 0) >= KB_PER_LAYOUT || this.total >= KB_MAX_PAGES)) return false;
+    this.counts.set(layout, (this.counts.get(layout) ?? 0) + 1);
+    this.total++;
+    return true;
+  }
+}
+
+/** Pages checked with their own scripts running, per layout and in all, unless every page is asked for. */
+export const SCRIPTS_PER_LAYOUT = 3;
+export const SCRIPTS_MAX_PAGES = 300;
+
+/**
+ * Decides which pages run their own scripts. A page's scripts ask the site for far more than
+ * the page itself (often hundreds of requests), and pages of one layout run the same scripts,
+ * so a few pages of each layout find what the scripts do. Rebuilt from a report's pages on resume.
+ */
+export class ScriptsPlan {
+  private counts = new Map<string, number>();
+  private total = 0;
+  constructor(private settings: ScanSettings, pages: PageResult[] = []) {
+    for (const p of pages)
+      if (p.layout && p.stats.scripts) {
+        this.counts.set(p.layout, (this.counts.get(p.layout) ?? 0) + 1);
+        this.total++;
+      }
+  }
+  take(layout: string): boolean {
+    if (!this.settings.runScripts) return false;
+    if (!this.settings.scriptsEvery && ((this.counts.get(layout) ?? 0) >= SCRIPTS_PER_LAYOUT || this.total >= SCRIPTS_MAX_PAGES)) return false;
     this.counts.set(layout, (this.counts.get(layout) ?? 0) + 1);
     this.total++;
     return true;
@@ -415,6 +491,7 @@ export async function scanUrl(start: string, settings: ScanSettings, host: HTMLE
   const checkedSheets = new Set<string>();
   const kb = new KeyboardPlan(settings);
   const phonePlan = new PhonePlan();
+  const scriptsPlan = new ScriptsPlan(settings);
   const log: ScanProgress['log'] = [];
   while (queue.length && report.pages.length < pageLimit(settings) && !signal.aborted) {
     const url = queue.shift()!;
@@ -436,7 +513,7 @@ export async function scanUrl(start: string, settings: ScanSettings, host: HTMLE
       }
       continue;
     }
-    const page = await scanHtml(fetched.text, fetched.finalUrl, settings, host, undefined, await sameSiteSheets(fetched.text, fetched.finalUrl, checkedSheets, proxy), kb, phonePlan);
+    const page = await scanHtml(fetched.text, fetched.finalUrl, settings, host, undefined, await sameSiteSheets(fetched.text, fetched.finalUrl, checkedSheets, proxy), kb, phonePlan, scriptsPlan);
     page.status = fetched.status;
     page.stats.bytes = fetched.bytes;
     report.pages.push(page);

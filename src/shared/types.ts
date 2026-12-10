@@ -77,6 +77,8 @@ export interface PageResult {
     durationMs?: number;
     /** Tab stops found, when the keyboard test ran on this page. */
     tabStops?: number;
+    /** The page was checked with its own scripts running. */
+    scripts?: boolean;
   };
   /** The page layout group (pages built from the same template share it). */
   layout?: string;
@@ -110,6 +112,12 @@ export interface ScanSettings {
   categories: Category[];
   bestPractices: boolean;
   runScripts: boolean;
+  /**
+   * With runScripts on: run them on every page. Off (default): on a few pages of each layout.
+   * A page's scripts ask the site for much more than the page itself, and the speed limit
+   * does not cover those requests.
+   */
+  scriptsEvery?: boolean;
   checkLinks: boolean;
   /** Keyboard test: every page (default), a few pages of each layout, or off. */
   keyboard?: 'layouts' | 'all' | 'off';
