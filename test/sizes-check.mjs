@@ -1,5 +1,5 @@
 // Checks at other screen sizes, on a made-up page whose layout changes with the width:
-// a wide screen (1920), a small laptop (1366), a tablet (768) and a phone (320).
+// a wide screen (1920), a small laptop (1280), a tablet (768) and a phone (320).
 // - a button with no name that only a tablet shows is found, and the finding says where;
 // - the same for one that only a small laptop shows;
 // - a box that sticks out past the edge on a tablet is reported for the tablet;
@@ -17,7 +17,7 @@ const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>
   main { padding: 16px; }
   .only-tablet, .only-laptop, .tablet-wide { display: none; }
   @media (min-width: 700px) and (max-width: 900px) { .only-tablet { display: block; } .tablet-wide { display: block; width: 1000px; height: 40px; background: #ddd; } }
-  @media (min-width: 1300px) and (max-width: 1400px) { .only-laptop { display: block; } }
+  @media (min-width: 1200px) and (max-width: 1350px) { .only-laptop { display: block; } }
   button { min-width: 48px; min-height: 48px; }
 </style></head><body><main>
 <h1>Made-up clock shop</h1>
@@ -35,7 +35,7 @@ try {
   const names = findings(report, 'button-name');
   const line = (cls) => names.filter((l) => l.includes(cls));
   want(line('tablet-menu').length === 1 && /tablet screen \(768px wide\)/.test(line('tablet-menu')[0]), 'a nameless button only a tablet shows is found, and the finding says so', line('tablet-menu'));
-  want(line('laptop-menu').length === 1 && /small laptop screen \(1366px wide\)/.test(line('laptop-menu')[0]), 'a nameless button only a small laptop shows is found, and the finding says so', line('laptop-menu'));
+  want(line('laptop-menu').length === 1 && /small laptop screen \(1280px wide\)/.test(line('laptop-menu')[0]), 'a nameless button only a small laptop shows is found, and the finding says so', line('laptop-menu'));
   want(line('always').length === 1 && !/px wide/.test(line('always')[0]), 'a nameless button every screen shows is reported once, for the wide screen', line('always'));
   const side = findings(report, 'compat-sideways-scroll');
   want(side.length === 1 && side[0].includes('tablet-wide') && /tablet screen \(768px wide\)/.test(side[0]), 'a box that sticks out on a tablet is reported for the tablet', side);

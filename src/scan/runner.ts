@@ -84,11 +84,11 @@ const NON_PAGE = /\.(pdf|jpe?g|png|gif|webp|svg|avif|ico|zip|rar|7z|gz|mp4|mp3|w
 /** The two frames a page is checked in (see EngineOptions.part), and the widths the second one goes through. */
 type Part = 'main' | 'sizes';
 /** Other screen sizes looked at on the pages that get the full phone checks: a small laptop, a tablet. */
-export const OTHER_WIDTHS = [1366, 768];
+export const OTHER_WIDTHS = [1280, 768];
 /** The wide screen every page is checked and shown at, and the phone screen next to it. */
 export const DESKTOP = { width: 1920, height: 1080 };
 export const PHONE = { width: 320, height: 693 };
-const heightFor = (w: number) => (w <= 400 ? PHONE.height : w <= 800 ? 1024 : w <= 1400 ? 768 : DESKTOP.height);
+const heightFor = (w: number) => (w <= 400 ? PHONE.height : w <= 800 ? 1024 : w <= 1300 ? 720 : DESKTOP.height);
 
 function prepareHtml(html: string, pageUrl: string, settings: ScanSettings, id: string, inlineCss?: (href: string) => string | null, keyboard = false, phoneDeep = false, part?: Part): string {
   const hadDoctype = /^\s*(<!--[\s\S]*?-->\s*)*<!doctype/i.test(html);
