@@ -375,6 +375,8 @@ export class Crawler {
   /** Addresses on the site that sent the scanner to another website (not checked). */
   private leftSite: string[] = [];
   private sitemapsRead = false;
+  /** The sitemap being read in the background. */
+  private sitemapJob: Promise<void> | null = null;
   /** Pages only the sitemap lists, used after the linked pages when there is a page limit. */
   private later: string[] = [];
   /** The saved sign-in this scan is using right now (desktop app). */
@@ -740,8 +742,9 @@ export class Crawler {
     return { found: found.filter((i) => i.kind === 'violation' && i.category === 'accessibility' && !NOT_FOR_FRAMES.has(i.rule) && !i.rule.startsWith('wcag3-')) };
   }
 
+  /** A whole-site file (robots.txt, a sitemap). It never holds up the pages. */
   private async getText(url: string): Promise<string | null> {
-    if (isDesktop) return call<string | null>('fetch_text', { url }).catch(() => null);
+    if (isDesktop) return call<string | null>('fetch_text', { url, spare: true }).catch(() => null);
     try {
       const r = await fetch(url, { credentials: 'omit' });
       return r.ok ? await r.text() : null;
@@ -780,8 +783,10 @@ export class Crawler {
    */
   private async addSitemapPages(): Promise<void> {
     if (this.sitemapsRead) return;
-    this.sitemapsRead = true;
-    if (this.settings.sitemap === false || (this.scope !== 'site' && this.scope !== 'folder')) return;
+    if (this.settings.sitemap === false || (this.scope !== 'site' && this.scope !== 'folder')) {
+      this.sitemapsRead = true;
+      return;
+    }
     const robots = await this.getTextOnce(this.origin + '/robots.txt');
     const files = [...(robots ?? '').matchAll(/^[ \t]*sitemap[ \t]*:[ \t]*(\S+)/gim)].map((m) => m[1]);
     if (!files.length) files.push(this.origin + '/sitemap.xml');
@@ -805,7 +810,10 @@ export class Crawler {
       }
       const limit = this.settings.maxPages;
       for (const loc of locs) {
-        if (limit > 0 ? this.later.length >= limit : this.seen.size >= pageLimit(this.settings)) return;
+        if (limit > 0 ? this.later.length >= limit : this.seen.size >= pageLimit(this.settings)) {
+          this.sitemapsRead = true;
+          return;
+        }
         let u: URL;
         try {
           u = new URL(normalizeUrl(loc));
@@ -825,6 +833,8 @@ export class Crawler {
         this.queue.push({ url: key, depth: 1 });
       }
     }
+    // A scan stopped part-way reads the sitemap again when it is carried on (pages seen are skipped).
+    if (!this.stopped) this.sitemapsRead = true;
   }
 
   /** robots.txt, llms.txt and sitemap: can AI search and agents find and read the site? */
@@ -1200,10 +1210,10 @@ export class Crawler {
     let firstDone = this.report.pages.length > 0;
     const startSiteWork = async () => {
       siteIssues ??= this.settings.categories.includes('ai') ? this.siteChecks().catch(() => [] as Issue[]) : Promise.resolve([] as Issue[]);
-      if (this.sitemapsRead) return;
-      this.status = 'Reading the sitemap...';
-      this.emit();
-      await this.addSitemapPages().catch(() => {});
+      // The sitemap is read while pages are checked: a big site has many sitemap files,
+      // and the first page must not wait for all of them.
+      if (this.sitemapsRead || this.sitemapJob) return;
+      this.sitemapJob = this.addSitemapPages().catch(() => {}).finally(() => { this.sitemapJob = null; });
     };
     // Download a few pages ahead, but never more at once than the speed limit allows for.
     const prefetch = this.speed >= 3 ? 4 : 2;
@@ -1236,6 +1246,11 @@ export class Crawler {
       const more = async () => {
         if (this.stopped) return false;
         if (this.queue.length || inflight.size || this.later.length) return true;
+        // The sitemap may still add pages: wait for it before calling the scan done.
+        if (this.sitemapJob) {
+          await this.sitemapJob;
+          return !this.stopped;
+        }
         if (!this.signIn?.proven || !this.sinceProof) return false;
         await this.proofStep(again, true);
         return !this.stopped && this.queue.length > 0;

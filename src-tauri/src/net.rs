@@ -300,8 +300,9 @@ impl Net {
     }
 
     /// Downloads a style sheet (or other small text file). None if it fails or is huge.
-    pub async fn fetch_text(&self, url: &str) -> Option<String> {
-        let r = self.send(reqwest::Method::GET, url, Turn::Page).await.ok()?;
+    /// `spare`: a file the pages need not wait for (robots.txt, a sitemap) uses the turns left over.
+    pub async fn fetch_text(&self, url: &str, spare: bool) -> Option<String> {
+        let r = self.send(reqwest::Method::GET, url, if spare { Turn::Spare } else { Turn::Page }).await.ok()?;
         if !r.status().is_success() {
             return None;
         }

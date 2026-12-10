@@ -37,8 +37,8 @@ async fn fetch_page(app: State<'_, App>, url: String) -> Result<net::FetchResult
 }
 
 #[tauri::command]
-async fn fetch_text(app: State<'_, App>, url: String) -> Result<Option<String>, String> {
-    Ok(app.net.fetch_text(&url).await)
+async fn fetch_text(app: State<'_, App>, url: String, spare: Option<bool>) -> Result<Option<String>, String> {
+    Ok(app.net.fetch_text(&url, spare.unwrap_or(false)).await)
 }
 
 /// A linked file's bytes (a PDF), handed to JavaScript as an ArrayBuffer. Empty = nothing.
