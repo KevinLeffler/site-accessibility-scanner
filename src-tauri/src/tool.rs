@@ -116,6 +116,7 @@ pub async fn tool_check(app: AppHandle, url: String, width: f64, height: f64, op
     let _one_at_a_time = state.tool_lock.lock().await;
     close(&app);
     let label = format!("{WINDOW}-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut build = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(target))
         .title("Site Accessibility Scanner is checking a tool")
         .incognito(true)
@@ -130,7 +131,8 @@ pub async fn tool_check(app: AppHandle, url: String, width: f64, height: f64, op
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_permission_request(|_, _| PermissionResponse::Deny)
         .initialization_script_for_all_frames(QUIET);
-    // A window owned by the app's own window is not listed in Alt+Tab.
+    // A window owned by the app's own window is not listed in Alt+Tab (Windows only).
+    #[cfg(windows)]
     if let Some(main) = app.get_webview_window("main") {
         build = build.owner(&main).map_err(|e| e.to_string())?;
     }
