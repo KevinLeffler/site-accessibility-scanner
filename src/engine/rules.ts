@@ -151,8 +151,8 @@ export const RULES: Record<string, RuleMeta> = {
   },
   'link-unreachable': {
     category: 'links', severity: 'moderate', kind: 'review',
-    title: 'Link to a site that could not be reached',
-    why: 'The other site did not answer. It may be down for good, or it may just block scanners.',
+    title: 'Link to another site that could not be confirmed',
+    why: 'The other site did not answer, or would not tell a program whether the page is there. Many sites (social media most of all) do this to scanners, while the link works fine in a browser. It may also be dead.',
     fix: 'Open the link yourself. If it is dead, remove or replace it.',
   },
   'link-empty': {

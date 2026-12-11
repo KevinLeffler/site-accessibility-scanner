@@ -75,6 +75,13 @@ export function finalizeReport(report: Report): Report {
       for (const link of page.links) {
         const st = status[normalizeUrl(link.href)];
         if (!st) continue;
+        // Another website that answers "bad request", "not allowed" or "go away" to a program
+        // (social media share and profile links) usually works in a browser: not confirmed, not broken.
+        const code = Number(/^answered (\d+) \(blocks link checkers\)/.exec(st.note ?? '')?.[1] ?? st.status);
+        if (link.type === 'a' && WONT_TELL.has(code) && otherSite(link.href, report.source.target)) {
+          unreachable.push({ selector: link.selector, html: link.html, note: `${link.href} -> HTTP ${code} (the other site would not tell a program whether the page is there)` });
+          continue;
+        }
         const node: IssueNode = { selector: link.selector, html: link.html, note: `${link.href} -> ${st.status ? 'HTTP ' + st.status : 'no answer'}${st.note ? ' (' + st.note + ')' : ''}` };
         if (st.status >= 400) (link.type === 'a' || link.type === 'iframe' ? broken : brokenRes).push(node);
         else if (st.status === 0 && link.type === 'a') unreachable.push(node);
@@ -115,6 +122,25 @@ export function finalizeReport(report: Report): Report {
     }
   }
   return report;
+}
+
+/**
+ * Answers another website gives a program it will not serve, while the same link works in a
+ * browser: 400, 401, 403, 405, 429 and 999 (a code some social networks use). 404 and 410 say
+ * the page is gone, so those links stay broken.
+ */
+const WONT_TELL = new Set([400, 401, 403, 405, 429, 999]);
+
+/** The link goes to another website: not the scanned site, and not a sub-site of it (or the site it is a sub-site of). */
+export function otherSite(href: string, target: string): boolean {
+  try {
+    const bare = (h: string) => h.toLowerCase().replace(/^www\./, '');
+    const a = bare(new URL(href).hostname);
+    const b = bare(new URL(target).hostname);
+    return !(a === b || a.endsWith('.' + b) || b.endsWith('.' + a));
+  } catch {
+    return false;
+  }
 }
 
 export function escapeHtml(s: string): string {

@@ -7,7 +7,7 @@ import type { Issue, IssueNode, LinkInfo, PageResult, Report, ScanSettings } fro
 import { DEFAULT_SETTINGS } from '../shared/types';
 import { RULES } from './rules';
 import { axeText } from './axeMeta';
-import { collectWords, extraChecks, focusRuleMatcher, hiddenParts, movingAndEmbedded, reflowProblems, textSpacingProblems } from './extras';
+import { collectWords, extraChecks, finishAnimations, focusRuleMatcher, hiddenParts, inRunningText, movingAndEmbedded, reflowProblems, textSpacingProblems } from './extras';
 import { keyboardChecks } from './keyboard';
 import { labelNotInName, sameLinksDifferentPlaces } from './names';
 import { judgeContrast } from './contrast';
@@ -126,6 +126,23 @@ function resolve(href: string | null, base: string): URL | null {
   }
 }
 
+/**
+ * Brings the page to how it looks once it has settled: web fonts loaded, and every animation
+ * and transition that plays once (a fade-in, a panel that slides open) jumped to its end.
+ * Without this, colours are read while text is still fading in, and come out in many shades
+ * of grey that no visitor ever sees. Animations that never end are left running: they are
+ * what the "moving content" check looks for.
+ */
+export async function settle(): Promise<void> {
+  try {
+    const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
+    if (fonts?.ready) await Promise.race([fonts.ready, new Promise((r) => setTimeout(r, 1500))]);
+  } catch {
+    /* no fonts to wait for */
+  }
+  finishAnimations(document);
+}
+
 function isVisible(el: Element): boolean {
   const r = (el as HTMLElement).getClientRects?.();
   if (!r || !r.length) return false;
@@ -161,6 +178,8 @@ async function runAxe(settings: ScanSettings, pass: AxePass = {}): Promise<Issue
   const out: Issue[] = [];
   const convert = (r: axe.Result, kind: 'violation' | 'review') => {
     if (pass.keep) r = { ...r, nodes: r.nodes.filter((n) => pass.keep!(r.id, n)) };
+    // Only links inside a run of ordinary text: a product card's title link next to a price is not.
+    if (r.id === 'link-in-text-block') r = { ...r, nodes: r.nodes.filter((n) => { const el = elementFor(n); return !el || inRunningText(el); }) };
     if (!r.nodes.length) return;
     out.push({
       ...axeText(r),
@@ -252,6 +271,7 @@ async function checkHiddenParts(settings: ScanSettings, issues: Issue[]): Promis
   const st = document.createElement('style');
   st.textContent = `[${MARK}]{display:block!important;visibility:visible!important;opacity:1!important;height:auto!important;max-height:none!important;position:static!important;transform:none!important;clip:auto!important;clip-path:none!important;content-visibility:visible!important}`;
   (document.head ?? document.documentElement).appendChild(st);
+  finishAnimations(document); // parts that fade or slide in as they open
   const have = foundSoFar(issues);
   try {
     return await runAxe(settings, {
@@ -286,6 +306,7 @@ async function widthChecks(settings: ScanSettings, opts: EngineOptions, width: n
   const phone = width === PHONE_WIDTH;
   if (!opts.resize || !(await opts.resize(width))) return out;
   if (Math.abs(window.innerWidth - width) > 40) return out; // the page did not change size
+  finishAnimations(document); // a new width can start transitions (menus sliding away)
   const where = phone ? 'On a phone-size screen (320px wide). ' : `On a ${sizeName(width)} screen (${width}px wide). `;
   const sideways = reflowProblems(isVisible);
   if (sideways.length) {
@@ -385,6 +406,30 @@ function scriptBuilt(settings: ScanSettings): { yes: boolean; text: number; scri
   return { yes, text, scripts };
 }
 
+/** Words of a field's name or id: "customer[first_name]" -> customer, first, name; "billingZip" -> billing, zip. */
+function fieldWords(s: string): string[] {
+  return s.replace(/e-mail/gi, 'email').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+}
+/** Words that name a piece of the visitor's own details (WCAG 1.3.5 input purposes). */
+const PERSONAL_WORDS = new Set(['email', 'phone', 'telephone', 'tel', 'fname', 'lname', 'firstname', 'lastname', 'fullname', 'surname', 'address', 'street', 'city', 'zip', 'zipcode', 'postal', 'postcode', 'country', 'province', 'state']);
+const NAME_PARTS = new Set(['first', 'last', 'full', 'given', 'family', 'middle', 'nick']);
+/** Words that say the field is about something else: a filter, a price, an amount, a search, a code to type in. */
+const NOT_PERSONAL = new Set(['filter', 'filters', 'facet', 'price', 'min', 'max', 'gte', 'lte', 'range', 'qty', 'quantity', 'search', 'query', 'coupon', 'discount', 'promo', 'gift', 'amount', 'sort', 'captcha', 'otp', 'product', 'variant', 'option', 'size']);
+
+/**
+ * Is this field (by its name or id) one for the visitor's own details? "Mobile" alone is not:
+ * themes use it for the phone-size copy of a form ("Mobile-Filter-Price"), so it counts only
+ * next to "phone", "number" or "tel", or as the whole name.
+ */
+function personalField(s: string): boolean {
+  const w = fieldWords(s);
+  if (!w.length || w.some((x) => NOT_PERSONAL.has(x))) return false;
+  if (w.some((x) => PERSONAL_WORDS.has(x))) return true;
+  if (w.includes('name') && (w.length === 1 || w.some((x) => NAME_PARTS.has(x)))) return true;
+  if (w.includes('mobile') && (w.length === 1 || w.some((x) => /^(phone|number|no|tel)$/.test(x)))) return true;
+  return false;
+}
+
 function customChecks(pageUrl: string, settings: ScanSettings, focusCheck = true): Issue[] {
   const issues: Issue[] = [];
   const doc = document;
@@ -413,14 +458,13 @@ function customChecks(pageUrl: string, settings: ScanSettings, focusCheck = true
       (f.id && doc.querySelector(`label[for="${cssEscape(f.id)}"]`)));
   add('a11y-placeholder-only-label', nodes(fields.filter((f) => f.getAttribute('placeholder')?.trim() && !labelled(f))));
 
-  const personal = /(^|[_\-\s])(e-?mail|phone|tel|mobile|first.?name|last.?name|full.?name|fname|lname|surname|given|family|address|street|city|zip|postal|postcode|country|state|province)([_\-\s]|$)|^name$/i;
   add(
     'a11y-autocomplete-missing',
     nodes(
       fields.filter((f) => {
         if (f.hasAttribute('autocomplete') || f.type === 'search' || f.closest('[role=search]') || f.tagName === 'TEXTAREA') return false;
         if (f.type === 'email' || f.type === 'tel') return true;
-        return personal.test(f.name || '') || personal.test(f.id || '');
+        return personalField(f.name || '') || personalField(f.id || '');
       }),
     ),
   );
@@ -733,6 +777,7 @@ async function scanSizes(opts: EngineOptions): Promise<PageResult> {
   const settings = { ...DEFAULT_SETTINGS, ...(opts.settings ?? {}) };
   const issues: Issue[] = [];
   if (settings.categories.includes('accessibility') && settings.phone !== false && opts.resize) {
+    await settle();
     try {
       const wide = opts.phoneDeep ? new WeakSet<Element>([...document.querySelectorAll('body *')].filter(isVisible)) : null;
       if (wide) for (const w of opts.sizes ?? []) issues.push(...(await widthChecks(settings, opts, w, wide, issues)));
@@ -765,6 +810,9 @@ export async function scanDocument(opts: EngineOptions = {}): Promise<PageResult
   for (const [d] of named) d.removeAttribute('name');
   const folded = a11y ? [...document.querySelectorAll('details:not([open])')] : [];
   for (const d of folded) d.setAttribute('open', '');
+  // Check the page as it looks once it has settled: fonts loaded, fade-ins (and the opening
+  // animations of the sections just opened) at their end.
+  await settle();
   const phone = a11y && settings.phone !== false && !!opts.resize;
   // What a wide screen shows, to tell apart later what only a phone shows.
   const wide = phone && opts.phoneDeep ? new WeakSet<Element>([...document.querySelectorAll('body *')].filter(isVisible)) : null;

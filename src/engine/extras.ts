@@ -7,6 +7,33 @@ import type { IssueNode } from '../shared/types';
 type Add = (rule: string, ns: IssueNode[], kind?: 'violation' | 'review') => void;
 type Nodes = (els: Iterable<Element>, note?: (el: Element) => string | undefined) => IssueNode[];
 
+// ---------- animations ----------
+
+/**
+ * Jumps every animation and transition that plays a set number of times to its end, so the
+ * page is read as it looks once it has settled (see settle in index.ts). Animations that
+ * never end are left running.
+ */
+export function finishAnimations(scope: Document | Element): void {
+  if (typeof scope.getAnimations !== 'function') return;
+  let list: Animation[] = [];
+  try {
+    list = scope instanceof Document ? scope.getAnimations() : scope.getAnimations({ subtree: false });
+  } catch {
+    return;
+  }
+  for (const a of list) {
+    try {
+      if (a.playState === 'finished') continue;
+      const t = a.effect?.getComputedTiming();
+      if (!t || t.iterations === Infinity || t.endTime === Infinity) continue;
+      a.finish();
+    } catch {
+      /* an animation that cannot be finished is left as it is */
+    }
+  }
+}
+
 // ---------- colours ----------
 
 type RGBA = [number, number, number, number];
@@ -59,6 +86,47 @@ const BLOCK = /^(block|list-item|table-cell|flex|grid|table|flow-root)$/;
 function blockOf(el: Element): Element {
   for (let cur = el.parentElement; cur; cur = cur.parentElement) if (BLOCK.test(getComputedStyle(cur).display)) return cur;
   return document.body;
+}
+
+/** Display values that keep a box inside the line of text around it. */
+const IN_LINE = /^(inline|contents)$/;
+/** Things that are not ordinary text, even when they sit in the same line as a link. */
+const NOT_TEXT = 'a[href], button, [role=link], [role=button], input, select, textarea, label, [aria-hidden="true"], script, style, noscript, template, svg';
+
+/**
+ * Is this link inside a run of ordinary text (WCAG 1.4.1, "a link in a sentence")? It is when
+ * the line it sits in also holds words of the same block that are not a link: "Read our
+ * <a>returns policy</a> first." A link that stands on its own is not, even when other things
+ * are near it: a product card's title link next to a price, a list of links, a link that is a
+ * flex or grid item, or a link next to badges and buttons.
+ */
+export function inRunningText(a: Element): boolean {
+  if (!/^inline/.test(getComputedStyle(a).display)) return false; // a block, or a flex / grid item
+  let box: Element | null = a.parentElement;
+  while (box && IN_LINE.test(getComputedStyle(box).display)) box = box.parentElement;
+  if (!box) return false;
+  let text = '';
+  const walk = (n: Node) => {
+    for (const c of n.childNodes) {
+      if (text.length > 400) return;
+      if (c.nodeType === 3) text += c.textContent;
+      else if (c.nodeType === 1) {
+        const el = c as Element;
+        if (el === a || el.contains(a)) {
+          if (el !== a) walk(el);
+          else text += ' ';
+          continue;
+        }
+        if (el.matches(NOT_TEXT)) continue;
+        // Its own box (a badge, a price tag set to inline-block, a block) is not the same line of text.
+        if (!IN_LINE.test(getComputedStyle(el).display)) continue;
+        walk(el);
+      }
+    }
+  };
+  walk(box);
+  const words = text.match(/\p{L}{2,}/gu) ?? [];
+  return words.length >= 2 && text.replace(/\s+/g, '').length >= 8;
 }
 
 // ---------- style rules (focus and hover cues) ----------
@@ -248,6 +316,9 @@ function addFocusCopies(): { undo: () => void; unreadable: boolean } {
 
 export function focusShowsNothing(isVisible: (el: Element) => boolean, skip: Set<Element>): { el: Element; note: string }[] {
   const look = (el: Element) => {
+    // A focus look that fades in (a transition) is read at its end, not at its first frame.
+    finishAnimations(el);
+    if (el.parentElement) finishAnimations(el.parentElement);
     const parts: string[] = [];
     for (const [node, pseudo] of [[el, null], [el, '::before'], [el, '::after'], [el.parentElement, null]] as const) {
       if (!node) continue;
@@ -360,9 +431,8 @@ export function extraChecks(add: Add, nodes: Nodes, isVisible: (el: Element) => 
     if (fail.length + review.length >= 40) break;
     const lt = text(a);
     if (lt.length < 2 || !isVisible(a) || a.closest('nav, [role=navigation], header, button')) continue;
+    if (!inRunningText(a)) continue; // not sitting inside a sentence
     const blk = blockOf(a);
-    const bt = text(blk);
-    if (bt.length - lt.length < 15) continue; // not sitting inside a sentence
     const cs = getComputedStyle(a);
     const ps = getComputedStyle(blk);
     if (/underline|overline/.test(cs.textDecorationLine)) continue;
