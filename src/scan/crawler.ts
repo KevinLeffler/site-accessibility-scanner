@@ -52,6 +52,8 @@ export interface CrawlStats {
   sizes?: SizeTally;
   /** False when "Check other screen sizes too" is off: only the wide screen is checked. */
   sizesOn?: boolean;
+  /** True when the other screen sizes get the full checks on every page, not a few pages per layout. */
+  sizesEvery?: boolean;
   /** The site asks the visitor to prove they are a person: the scan waits for someone to do it. */
   needsPerson?: boolean;
   personUrl?: string;
@@ -538,6 +540,7 @@ export class Crawler {
       keepsRefusing: this.keepsRefusing && this.paused,
       sizes: this.settings.categories.includes('accessibility') ? { ...this.sizes } : undefined,
       sizesOn: this.settings.phone !== false,
+      sizesEvery: this.settings.sizesEvery === true,
       found: { ...this.found },
       recent: this.recent.slice(),
       speed: this.settings.speed,

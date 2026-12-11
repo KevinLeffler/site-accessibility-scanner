@@ -257,6 +257,7 @@ function PreviewStage({ mini }: { mini: boolean }) {
   const top = mini ? 0 : CAPTION;
   const sizes = scan.stats?.sizes;
   const phoneOn = scan.stats?.sizesOn !== false;
+  const sizesEvery = scan.stats?.sizesEvery === true;
   return (
     <div className={'preview-stage' + (scan.running ? (mini ? ' mini' : ' full') : ' idle')} onClick={() => mini && scan.running && go('scan')}>
       <div ref={ref} className="preview-host" aria-hidden="true">
@@ -274,7 +275,7 @@ function PreviewStage({ mini }: { mini: boolean }) {
         <ul className="size-cards" style={{ top: top + fit.h + GAP_Y }} aria-label="Screen sizes checked">
           {SIZE_CARDS.map((c) => {
             const t = sizes[c.key];
-            const every = c.key === 'desktop' || c.key === 'phone';
+            const every = c.key === 'desktop' || c.key === 'phone' || sizesEvery;
             const off = c.key !== 'desktop' && !phoneOn;
             return (
               <li key={c.key} className={'size-card' + (every && !off ? ' every' : '')}>

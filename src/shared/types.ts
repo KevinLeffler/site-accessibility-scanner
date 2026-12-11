@@ -131,6 +131,11 @@ export interface ScanSettings {
   sitemap?: boolean;
   /** Also check each page on a phone-size screen (320px wide, the same as 400% zoom). On unless false. */
   phone?: boolean;
+  /**
+   * With phone on: the full checks at the small laptop, tablet and phone widths on every page.
+   * Off (default): on a few pages of each layout (every page still gets the phone's sideways-scroll check).
+   */
+  sizesEvery?: boolean;
   /** Download linked PDF files and check them. On unless false. */
   pdfs?: boolean;
   /** Use the sign-in saved for the site, to check the pages behind its login (desktop app only). */

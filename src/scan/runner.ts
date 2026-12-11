@@ -187,8 +187,9 @@ export async function scanHtml(
   const withScripts = settings.runScripts && (scriptsPlan ? scriptsPlan.take(layout) : true);
   if (!withScripts && settings.runScripts) settings = { ...settings, runScripts: false };
   const keyboard = plan ? plan.take(layout) : settings.keyboard !== 'off';
-  // The full checks on a phone-size screen: a few pages of each layout (every page of a short job).
-  const phoneDeep = settings.phone !== false && (phonePlan ? phonePlan.take(layout) : true);
+  // The full checks at the other screen sizes: a few pages of each layout (every page of a short
+  // job), or every page when that was asked for.
+  const phoneDeep = settings.phone !== false && (settings.sizesEvery || (phonePlan ? phonePlan.take(layout) : true));
   // Two frames at once: the wide screen (never resized, so its view does not jump), and next
   // to it the same page at the phone width, which also goes through the other screen sizes
   // on the pages that get the full checks.

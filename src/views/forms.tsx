@@ -214,7 +214,18 @@ export function SettingsPanel({ settings, onChange }: { settings: ScanSettings; 
             Works out where the Tab key goes: controls it cannot reach, focus on hidden things, menus that open only with a mouse, skip links that go nowhere. It adds only a moment per page, so by default it runs on every page. "A few pages per layout" tests 3 pages of each template (up to 300 pages). Works best with "Run the page's own scripts" on, because menus and pop-ups use scripts.
           </span>
         </div>
-        <label className="check"><input type="checkbox" checked={settings.phone !== false} onChange={(e) => set('phone', e.target.checked)} /><span><b>Check other screen sizes too</b><span>Every page is checked as a full monitor shows it (1920 by 1080), and again at 320px wide, which is a small phone and also a desktop browser zoomed to 400%: that finds pages that scroll sideways. On a few pages of each layout it also runs the full checks on a phone, a tablet (768px) and a small laptop (1280px, also a 1080p laptop set to 150%), to find problems in what only those screens show, such as the menu button.</span></span></label>
+        <label className="check"><input type="checkbox" checked={settings.phone !== false} onChange={(e) => set('phone', e.target.checked)} /><span><b>Check other screen sizes too</b><span>Every page is checked as a full monitor shows it (1920 by 1080), and again at 320px wide, which is a small phone and also a desktop browser zoomed to 400%: that finds pages that scroll sideways. It also runs the full checks on a phone, a tablet (768px) and a small laptop (1280px, also a 1080p laptop set to 150%), to find problems in what only those screens show, such as the menu button.</span></span></label>
+        <div className="field">
+          <span className="field-label" id="sizes-label"><b>Other screen sizes</b></span>
+          <div className="seg" role="group" aria-labelledby="sizes-label">
+            {([['layouts', 'A few pages per layout'], ['all', 'Every page']] as const).map(([v, l]) => (
+              <button key={v} type="button" disabled={settings.phone === false} aria-pressed={(settings.sizesEvery ? 'all' : 'layouts') === v} onClick={() => set('sizesEvery', v === 'all')}>{l}</button>
+            ))}
+          </div>
+          <span className="field-help">
+            Where the full checks run at the small laptop, tablet and phone sizes. "A few pages per layout" (the default) checks 3 pages of each template (up to 300 pages): what only a smaller screen shows, such as the menu button, mostly comes from the template. "Every page" checks all three sizes on every page. It adds a second or two per page. Every page always gets the quick check for sideways scrolling on a phone.
+          </span>
+        </div>
         <label className="check"><input type="checkbox" checked={settings.pdfs !== false} onChange={(e) => set('pdfs', e.target.checked)} /><span><b>Check PDF files</b><span>Downloads each PDF the site links to (once per scan) and checks it for tags, a language, a title and real text. Files over 20 MB are skipped.</span></span></label>
         <label className="check"><input type="checkbox" checked={settings.bestPractices} onChange={(e) => set('bestPractices', e.target.checked)} /><span><b>Include accessibility best practices</b><span>Extra checks that are good habits but not strict WCAG rules, such as one main landmark and no skipped heading levels.</span></span></label>
       </section>
