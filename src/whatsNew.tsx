@@ -19,6 +19,21 @@ interface Entry {
 /** Newest first. */
 export const WHATS_NEW: Entry[] = [
   {
+    version: '0.6.1',
+    items: [
+      {
+        title: 'Your numbers will change',
+        text: 'The scan has new checks on the HTML code of each page, so it can find more problems. It also drops four kinds of false alarm, so some old findings go away. Your site did not change: the scan did. Compare new reports with other new reports.',
+        important: true,
+      },
+      { title: 'Faster link checks', text: 'The page view now loads every picture, so pictures no longer wait in line at the end of the scan. On a big shop this takes a lot off the links part.' },
+      { title: 'A better time left', text: 'The time left counts pages and links apart, and counts down steadily. It no longer says many hours too much on a big site.' },
+      { title: 'A safer fix prompt', text: 'The prompt for your AI coding agent is short now. It tells the agent to work on a copy, to check each problem on the real page before it changes anything, and to ask before a change people can see.' },
+      { title: 'Links that say no are not broken', text: 'A link to another site that refuses the scan is listed as "could not be confirmed" for a person to check. Only a page that is really gone counts as broken.' },
+      { title: 'Other screen sizes on every page', text: 'A new setting runs the laptop, tablet and phone checks on every page, not only a few pages of each layout.' },
+    ],
+  },
+  {
     version: '0.6.0',
     items: [
       {
