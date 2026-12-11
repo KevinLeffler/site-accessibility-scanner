@@ -229,6 +229,19 @@ export const RULES: Record<string, RuleMeta> = {
     why: 'When someone shares the page, Facebook, LinkedIn and messaging apps show no picture or a poor title.',
     fix: 'Add og:title, og:description and og:image meta tags in the <head>.',
   },
+  'seo-img-alt-stuffed': {
+    category: 'search', severity: 'minor',
+    title: 'Image alt text that is very long or a list of keywords',
+    why: 'Alt text should say what the picture shows, in a sentence or less. Google\'s image guidance warns against stuffing alt text with keywords: lists of names, categories and shop names joined by dashes or bars ("Tent - Camping - Shelters - Shop") can count as spam, and screen readers read the whole list out.',
+    fix: 'Describe the picture in plain words, under 150 characters (for example "Green two-person tent pitched by a lake"). Leave categories and the shop name out.',
+    standards: ['WCAG 2.0 A 1.1.1'], wcagLevel: 'A',
+  },
+  'seo-url-underscores': {
+    category: 'search', severity: 'minor',
+    title: 'Page address uses underscores between words',
+    why: 'Google\'s advice for page addresses is to use hyphens (-) between words, not underscores (_). Hyphens help search engines and people see the separate words.',
+    fix: 'Use hyphens in new page addresses. Changing an old address needs a redirect from the old one, so only do it when it is worth it.',
+  },
   'seo-img-alt-filename': {
     category: 'search', severity: 'minor',
     title: 'Image alt text looks like a file name',
@@ -321,6 +334,12 @@ export const RULES: Record<string, RuleMeta> = {
     title: 'Page HTML is very large',
     why: 'Over 1 MB of HTML loads slowly on phones and costs visitors data. It often means huge inline scripts or styles.',
     fix: 'Move inline scripts and styles into files, remove unused markup, and split very long pages.',
+  },
+  'perf-slow-page': {
+    category: 'usability', severity: 'moderate',
+    title: 'Page is slow to arrive',
+    why: 'The page\'s HTML took more than 5 seconds to download, before any picture or script. Many visitors leave a page that takes this long, and search engines rank slow pages lower. (Measured once, from this computer: check again if it was a busy moment.)',
+    fix: 'Look at what the server does to build this page: slow apps or plugins, big product lists, no caching. Ask your host or platform why the page is slow.',
   },
   'perf-render-blocking-script': {
     category: 'usability', severity: 'minor',
@@ -672,6 +691,20 @@ export const RULES: Record<string, RuleMeta> = {
     fix: 'Remove the tag. If a script reads data from it, put that data on another element (for example a <script type="application/json">).',
     standards: ['HTML standard'],
   },
+  'std-role-redundant': {
+    category: 'standards', severity: 'minor', kind: 'review',
+    title: 'role that repeats what the element already is',
+    why: 'Some elements already have a role: a <ul> is a list, a <nav> is navigation, a <button> is a button. The ARIA in HTML rules say not to set the same role again: it adds nothing and clutters the code.',
+    fix: 'Remove the role attribute. One exception: role="list" on a list whose bullets were removed with CSS, which some Safari versions otherwise stop reading as a list. That one can stay on purpose.',
+    standards: ['ARIA in HTML'],
+  },
+  'std-article-no-heading': {
+    category: 'standards', severity: 'minor', kind: 'review',
+    title: '<article> with no heading inside',
+    why: 'An <article> is a piece that stands on its own (a post, a product card, a comment). The HTML standard says each one should have a heading, so screen-reader users hear what it is when they jump to it.',
+    fix: 'Add a heading (h2, h3...) inside the article that names it. If it is not a stand-alone piece, use a <div> or <section> instead.',
+    standards: ['HTML standard'],
+  },
   'std-select-many-selected': {
     category: 'standards', severity: 'minor',
     title: 'Drop-down list has more than one option pre-selected',
@@ -743,6 +776,24 @@ export const RULES: Record<string, RuleMeta> = {
     title: 'No search box on the page',
     why: 'Many visitors look for a search box first. Without one, people who cannot find a page in the menu leave.',
     fix: 'Add a site search box to the header (most site builders and WordPress themes have a search block or widget).',
+  },
+  'use-select-no-groups': {
+    category: 'usability', severity: 'minor', kind: 'review',
+    title: 'Long drop-down list with no groups',
+    why: 'With more than 10 choices in one long list, people have to read every line to find theirs. Groups with headings (or a search box) make long lists quicker to use.',
+    fix: 'Put the options into groups with <optgroup label="...">, sort them in an order people expect, or use a search box or radio buttons instead.',
+  },
+  'use-single-radio': {
+    category: 'usability', severity: 'minor',
+    title: 'A choice with only one option (a single radio button)',
+    why: 'Radio buttons are for picking one of several. A group with only one radio button cannot be unticked once ticked, and gives no choice at all, which confuses people (a colour picker on a product with one colour, for example).',
+    fix: 'Show the only option as plain text, or use a checkbox if it is a yes / no question. If more options can appear, give them the same name.',
+  },
+  'use-link-text-length': {
+    category: 'usability', severity: 'minor',
+    title: 'Link text that is very short or very long',
+    why: 'Link text under 3 characters (">", "Go") is hard to hit and says little about where it goes. Link text over 100 characters is hard to scan, and screen readers read all of it every time.',
+    fix: 'Give short links a few clear words (or an aria-label if it is an icon). Shorten long link text to the key words, and put the rest next to the link as normal text.',
   },
   'use-short-select': {
     category: 'usability', severity: 'minor', kind: 'review',

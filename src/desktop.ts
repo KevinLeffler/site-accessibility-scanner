@@ -50,6 +50,8 @@ export interface FetchResult {
   error?: string | null;
   /** Cookies the server set, without values: "name|secure|httponly|samesite=lax|persistent". */
   cookies?: string[];
+  /** How long the page took to download, in milliseconds, without waits under the speed limit. 0 = not timed. */
+  ms?: number;
 }
 
 /** A sign-in saved for a website. No secrets: the app keeps the cookies in its own browser profile. */

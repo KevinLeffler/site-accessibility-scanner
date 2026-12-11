@@ -4,7 +4,7 @@
 
 import type { LinkInfo, PageResult, Report, ScanSettings } from '../shared/types';
 import { pageLimit } from '../shared/types';
-import { finalizeReport, makeReport, newId } from '../shared/report';
+import { finalizeReport, makeReport, newId, noteDownloadTime } from '../shared/report';
 import { htmlChecks, sheetChecks, type Sheet } from './source';
 import { spellCheck } from './spell';
 
@@ -460,8 +460,9 @@ function scanInFrame(
 
 // ---------- fetching ----------
 
-async function fetchPage(url: string, proxy: string): Promise<{ text: string; status: number; finalUrl: string; html: boolean; bytes: number }> {
+async function fetchPage(url: string, proxy: string): Promise<{ text: string; status: number; finalUrl: string; html: boolean; bytes: number; ms: number }> {
   let res: Response;
+  const asked = performance.now();
   try {
     res = await fetch(proxy ? proxy + encodeURIComponent(url) : url, { redirect: 'follow', credentials: 'omit' });
   } catch {
@@ -469,7 +470,7 @@ async function fetchPage(url: string, proxy: string): Promise<{ text: string; st
   }
   const type = res.headers.get('content-type') || '';
   const text = /html|xml|text\/plain/i.test(type) || !type ? await res.text() : '';
-  return { text, status: res.status, finalUrl: proxy ? url : res.url || url, html: /html/i.test(type) || (!type && /<html|<body|<!doctype/i.test(text)), bytes: text.length };
+  return { text, status: res.status, finalUrl: proxy ? url : res.url || url, html: /html/i.test(type) || (!type && /<html|<body|<!doctype/i.test(text)), bytes: text.length, ms: performance.now() - asked };
 }
 
 async function pool<T>(items: T[], size: number, fn: (t: T) => Promise<void>, signal?: AbortSignal) {
@@ -583,6 +584,7 @@ export async function scanUrl(start: string, settings: ScanSettings, host: HTMLE
     const page = await scanHtml(fetched.text, fetched.finalUrl, settings, host, undefined, await sameSiteSheets(fetched.text, fetched.finalUrl, checkedSheets, proxy), kb, phonePlan, scriptsPlan);
     page.status = fetched.status;
     page.stats.bytes = fetched.bytes;
+    noteDownloadTime(page, fetched.ms, settings.categories);
     report.pages.push(page);
     log.push({ url, issues: page.issues.filter((i) => i.kind === 'violation').length, error: page.error });
     for (const l of page.links) {

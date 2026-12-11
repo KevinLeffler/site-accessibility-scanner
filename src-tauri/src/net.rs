@@ -95,6 +95,9 @@ pub struct FetchResult {
     /// "name|secure|httponly|samesite=lax|persistent". Used by the privacy checks.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cookies: Vec<String>,
+    /// How long the page took to download, in milliseconds: from asking the site to the last
+    /// byte, without the time spent waiting for a turn under the speed limit. 0 = not timed.
+    pub ms: u64,
 }
 
 /// Name and settings of each Set-Cookie header. The value is dropped on purpose.
@@ -281,9 +284,16 @@ impl Net {
 
     /// Sends a request, waiting and retrying when the server says "too many requests".
     async fn send(&self, method: reqwest::Method, url: &str, turn: Turn) -> Result<reqwest::Response, String> {
+        self.send_timed(method, url, turn).await.map(|(r, _)| r)
+    }
+
+    /// The same, and when the answer that is returned was asked for (after its turn under the
+    /// speed limit, so the waiting does not count as the site's time).
+    async fn send_timed(&self, method: reqwest::Method, url: &str, turn: Turn) -> Result<(reqwest::Response, Instant), String> {
         let mut wait = 5u64;
         for attempt in 0..4 {
             self.wait_turn(url, turn).await;
+            let asked = Instant::now();
             let res = self
                 .client
                 .request(method.clone(), url)
@@ -308,7 +318,7 @@ impl Net {
                     if r.status().as_u16() != 429 && r.status().as_u16() != 503 {
                         self.went_well().await;
                     }
-                    return Ok(r);
+                    return Ok((r, asked));
                 }
                 Err(e) if attempt < 1 && (e.is_timeout() || e.is_connect()) => {
                     tokio::time::sleep(Duration::from_secs(3)).await;
@@ -349,9 +359,9 @@ impl Net {
     }
 
     pub async fn fetch_page(&self, url: &str) -> FetchResult {
-        match self.send(reqwest::Method::GET, url, Turn::Page).await {
-            Err(error) => FetchResult { status: 0, final_url: url.into(), content_type: String::new(), html: None, bytes: 0, error: Some(error), cookies: vec![] },
-            Ok(r) => {
+        match self.send_timed(reqwest::Method::GET, url, Turn::Page).await {
+            Err(error) => FetchResult { status: 0, final_url: url.into(), content_type: String::new(), html: None, bytes: 0, error: Some(error), cookies: vec![], ms: 0 },
+            Ok((r, asked)) => {
                 let status = r.status().as_u16();
                 let final_url = r.url().to_string();
                 let cookies = cookie_facts(r.headers());
@@ -363,7 +373,7 @@ impl Net {
                     .to_string();
                 let is_html = content_type.contains("html") || content_type.is_empty();
                 if !is_html {
-                    return FetchResult { status, final_url, content_type, html: None, bytes: 0, error: None, cookies };
+                    return FetchResult { status, final_url, content_type, html: None, bytes: 0, error: None, cookies, ms: asked.elapsed().as_millis() as u64 };
                 }
                 match r.text().await {
                     Ok(mut text) => {
@@ -375,9 +385,9 @@ impl Net {
                             }
                             text.truncate(cut);
                         }
-                        FetchResult { status, final_url, content_type, html: Some(text), bytes, error: None, cookies }
+                        FetchResult { status, final_url, content_type, html: Some(text), bytes, error: None, cookies, ms: asked.elapsed().as_millis() as u64 }
                     }
-                    Err(e) => FetchResult { status, final_url, content_type, html: None, bytes: 0, error: Some(short_error(&e)), cookies },
+                    Err(e) => FetchResult { status, final_url, content_type, html: None, bytes: 0, error: Some(short_error(&e)), cookies, ms: 0 },
                 }
             }
         }

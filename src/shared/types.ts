@@ -76,6 +76,8 @@ export interface PageResult {
     links: number;
     forms: number;
     bytes?: number;
+    /** How long the page's HTML took to download (not counting waits under the speed limit). */
+    downloadMs?: number;
     durationMs?: number;
     /** Tab stops found, when the keyboard test ran on this page. */
     tabStops?: number;

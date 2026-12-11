@@ -85,6 +85,9 @@ struct Answer {
     len: usize,
     #[serde(default)]
     error: Option<String>,
+    /// How long the request took (set here, not by the window), in milliseconds.
+    #[serde(skip)]
+    ms: u64,
 }
 
 fn origin_of(url: &str) -> Option<String> {
@@ -238,7 +241,10 @@ async fn send(app: &AppHandle, net: &Net, method: &str, url: &str, body: &str, s
     for attempt in 0..4 {
         let win = window_for(app, url).await?;
         net.turn(url, spare).await;
-        let a = request(&win, method, url, body).await?;
+        // Timed from here: the wait for a turn under the speed limit is not the site's time.
+        let asked = Instant::now();
+        let mut a = request(&win, method, url, body).await?;
+        a.ms = asked.elapsed().as_millis() as u64;
         if (a.status == 429 || a.status == 503) && attempt < 3 {
             let after = a.retry.trim().parse::<u64>().unwrap_or(wait).min(300);
             net.pushed_back(url, Duration::from_secs(after)).await;
@@ -258,7 +264,7 @@ pub async fn page(app: &AppHandle, net: &Net, url: &str) -> Option<FetchResult> 
     let a = send(app, net, "GET", url, "page", false).await?;
     if a.check {
         // Not a page of the site: the site wants a person to prove they are one first.
-        return Some(FetchResult { status: a.status, final_url: url.into(), content_type: a.content_type, bytes: 0, html: None, error: Some("check".into()), cookies: vec![] });
+        return Some(FetchResult { status: a.status, final_url: url.into(), content_type: a.content_type, bytes: 0, html: None, error: Some("check".into()), cookies: vec![], ms: a.ms });
     }
     let final_url = if a.url.is_empty() { url.to_string() } else { a.url };
     let mut cookies = vec![];
@@ -275,7 +281,7 @@ pub async fn page(app: &AppHandle, net: &Net, url: &str) -> Option<FetchResult> 
     if let Some(win) = window_for(app, url).await {
         cookies.extend(cookie_facts(win, &final_url).await);
     }
-    Some(FetchResult { status: a.status, final_url, content_type: a.content_type, bytes: a.len, html: a.text, error: None, cookies })
+    Some(FetchResult { status: a.status, final_url, content_type: a.content_type, bytes: a.len, html: a.text, error: None, cookies, ms: a.ms })
 }
 
 /// The cookies the site has set in the window so far, as the plain downloader reports them:

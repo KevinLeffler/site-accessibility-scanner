@@ -518,6 +518,132 @@ export function extraChecks(add: Add, nodes: Nodes, isVisible: (el: Element) => 
   add('use-long-italic', nodes(runs('em, i, cite', (cs) => cs.fontStyle !== 'normal', 'h1, h2, h3, h4, h5, h6, button, label, [role=heading]').slice(0, 15), (el) => `${text(el).length} characters in italic`));
 }
 
+// ---------- advice: roles, articles, alt text, addresses, links, choices ----------
+
+/** The role an element has by itself (ARIA in HTML, "implicit ARIA semantics"): only the plain cases. */
+function nativeRole(el: Element): string | null {
+  const tag = el.tagName.toLowerCase();
+  const parent = el.parentElement?.tagName.toLowerCase() ?? '';
+  switch (tag) {
+    case 'ul': case 'ol': case 'menu': return 'list';
+    case 'li': return /^(ul|ol|menu)$/.test(parent) ? 'listitem' : null;
+    case 'nav': return 'navigation';
+    case 'main': return 'main';
+    case 'button': return 'button';
+    case 'a': return el.hasAttribute('href') ? 'link' : null;
+    case 'article': return 'article';
+    case 'table': return 'table';
+    case 'tr': return 'row';
+    case 'thead': case 'tbody': case 'tfoot': return 'rowgroup';
+    case 'h1': case 'h2': case 'h3': case 'h4': case 'h5': case 'h6': return 'heading';
+    case 'textarea': return 'textbox';
+    case 'dialog': return 'dialog';
+    case 'fieldset': case 'details': case 'optgroup': return 'group';
+    case 'hr': return 'separator';
+    case 'progress': return 'progressbar';
+    case 'figure': return 'figure';
+    case 'search': return 'search';
+    case 'p': return 'paragraph';
+    case 'blockquote': return 'blockquote';
+    case 'dd': return 'definition';
+    case 'dt': return 'term';
+    case 'option': return /^(select|optgroup|datalist)$/.test(parent) ? 'option' : null;
+    case 'img': return (el.getAttribute('alt') ?? '').trim() ? 'img' : null;
+    case 'select': {
+      const s = el as HTMLSelectElement;
+      return s.multiple || s.size > 1 ? 'listbox' : 'combobox';
+    }
+    case 'input': {
+      const type = ((el as HTMLInputElement).type || 'text').toLowerCase();
+      const list = el.hasAttribute('list');
+      if (type === 'checkbox' || type === 'radio') return type;
+      if (/^(button|submit|reset|image)$/.test(type)) return 'button';
+      if (type === 'range') return 'slider';
+      if (type === 'number') return 'spinbutton';
+      if (type === 'search') return list ? 'combobox' : 'searchbox';
+      if (/^(text|email|tel|url)$/.test(type)) return list ? 'combobox' : 'textbox';
+      return null;
+    }
+  }
+  return null;
+}
+
+/** Spaced dashes, bars and slashes, and a dash that joins a word to a capitalised one ("Edition-Accessories"). */
+const KEYWORD_JOIN = /\s+[-\u2013\u2014|/]+\s+|\s*\|\s*|\s*\/\/\s*|(?<=[a-z\u00e0-\u00ff'\u2019])-(?=[A-Z])/g;
+/** Alt text longer than this is reported (Google's image guidance asks for short, useful alt text). */
+export const ALT_MAX = 150;
+
+/**
+ * Advice from public guidance: a role that repeats the element's own (ARIA in HTML), an
+ * <article> with no heading (HTML standard), alt text that is very long or a run of keywords
+ * and page addresses with underscores (Google Search Central), link text that is very short
+ * or long, long drop-downs with no groups, and radio groups of one (usability guidelines).
+ */
+export function adviceChecks(add: Add, nodes: Nodes, isVisible: (el: Element) => boolean, pageUrl: string): void {
+  const q = <T extends Element = Element>(s: string) => [...document.querySelectorAll<T>(s)];
+  const text = (el: Element) => (el.textContent || '').replace(/\s+/g, ' ').trim();
+  const noteOf = (list: Found[]) => (el: Element) => list.find((x) => x.el === el)?.note;
+
+  const same: Found[] = [];
+  for (const el of q('[role]')) {
+    if (same.length >= 40) break;
+    const role = (el.getAttribute('role') || '').trim().toLowerCase().split(/\s+/)[0];
+    if (role && role === nativeRole(el)) same.push({ el, note: `role="${role}" on <${el.tagName.toLowerCase()}>, which is a ${role} already` });
+  }
+  add('std-role-redundant', nodes(same.map((x) => x.el), noteOf(same)), 'review');
+
+  add('std-article-no-heading', nodes(q('article').filter((a) => !a.querySelector('h1, h2, h3, h4, h5, h6, [role=heading]')).slice(0, 40)), 'review');
+
+  const stuffed: Found[] = [];
+  for (const img of q<HTMLImageElement>('img[alt], input[type=image][alt], area[alt]')) {
+    if (stuffed.length >= 40) break;
+    const alt = (img.getAttribute('alt') || '').replace(/\s+/g, ' ').trim();
+    const joins = alt.match(KEYWORD_JOIN)?.length ?? 0;
+    if (joins >= 3) stuffed.push({ el: img, note: `${joins + 1} terms joined by dashes, bars or slashes: "${alt.slice(0, 100)}${alt.length > 100 ? '...' : ''}"` });
+    else if (alt.length > ALT_MAX) stuffed.push({ el: img, note: `${alt.length} characters (more than ${ALT_MAX})` });
+  }
+  add('seo-img-alt-stuffed', nodes(stuffed.map((x) => x.el), noteOf(stuffed)));
+
+  try {
+    const u = new URL(pageUrl);
+    let path = u.pathname;
+    try { path = decodeURIComponent(path); } catch { /* keep as written */ }
+    if (/^https?:$/.test(u.protocol) && /[\p{L}\p{N}]_[\p{L}\p{N}]/u.test(path))
+      add('seo-url-underscores', [{ selector: 'html', html: '<html>', note: `${path.slice(0, 160)}` }]);
+  } catch {
+    /* no address to look at */
+  }
+
+  const lengths: Found[] = [];
+  for (const a of q<HTMLAnchorElement>('a[href]')) {
+    if (lengths.length >= 15) break;
+    const t = text(a);
+    if (!t || !isVisible(a)) continue;
+    if (t.length > 100) lengths.push({ el: a, note: `${t.length} characters` });
+    else if (t.length < 3 && !/^\d+$/.test(t)) {
+      // An icon link with a proper name (aria-label, title, a picture's alt) is fine.
+      const named = [a.getAttribute('aria-label'), a.getAttribute('title'), ...[...a.querySelectorAll('img[alt]')].map((i) => i.getAttribute('alt'))]
+        .concat((a.getAttribute('aria-labelledby') || '').split(/\s+/).map((id) => (id ? document.getElementById(id)?.textContent ?? '' : '')))
+        .some((n) => (n || '').trim().length >= 3);
+      if (!named) lengths.push({ el: a, note: `"${t}": ${t.length} character${t.length > 1 ? 's' : ''}` });
+    }
+  }
+  add('use-link-text-length', nodes(lengths.map((x) => x.el), noteOf(lengths)));
+
+  add('use-select-no-groups', nodes(q<HTMLSelectElement>('select').filter((s) => s.options.length > 10 && !s.querySelector('optgroup') && isVisible(s)).slice(0, 15), (s) => `${(s as HTMLSelectElement).options.length} options, no groups`), 'review');
+
+  const groups = new Map<string, HTMLInputElement[]>();
+  const forms = new Map<Element | null, number>();
+  for (const r of q<HTMLInputElement>('input[type=radio][name]')) {
+    const form = r.form;
+    if (!forms.has(form)) forms.set(form, forms.size);
+    const key = forms.get(form) + '|' + r.name;
+    groups.set(key, [...(groups.get(key) ?? []), r]);
+  }
+  const lone = [...groups.values()].filter((g) => g.length === 1).map((g) => g[0]);
+  add('use-single-radio', nodes(lone.slice(0, 15), (r) => `The only radio button named "${(r as HTMLInputElement).name}"`));
+}
+
 // ---------- phone-size screens and zoom (WCAG 1.4.10) ----------
 
 type Found = { el: Element; note: string };

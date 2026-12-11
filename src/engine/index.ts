@@ -7,7 +7,7 @@ import type { Issue, IssueNode, LinkInfo, PageResult, Report, ScanSettings } fro
 import { DEFAULT_SETTINGS } from '../shared/types';
 import { RULES } from './rules';
 import { axeText } from './axeMeta';
-import { collectWords, extraChecks, finishAnimations, focusRuleMatcher, hiddenParts, inRunningText, movingAndEmbedded, reflowProblems, textSpacingProblems } from './extras';
+import { adviceChecks, collectWords, extraChecks, finishAnimations, focusRuleMatcher, hiddenParts, inRunningText, movingAndEmbedded, reflowProblems, textSpacingProblems } from './extras';
 import { keyboardChecks } from './keyboard';
 import { labelNotInName, sameLinksDifferentPlaces } from './names';
 import { judgeContrast } from './contrast';
@@ -548,6 +548,9 @@ function customChecks(pageUrl: string, settings: ScanSettings, focusCheck = true
 
   // --- moving content with no pause, players and tools from other websites
   movingAndEmbedded(add, nodes, isVisible, pageUrl);
+
+  // --- advice: repeated roles, articles with no heading, alt text, addresses, link text, choices
+  adviceChecks(add, nodes, isVisible, pageUrl);
 
   // --- WCAG 3 draft: readable blocks of text
   if (settings.standard === 'wcag3') {

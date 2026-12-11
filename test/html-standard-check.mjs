@@ -7,6 +7,7 @@
 // - attributes: unknown ones on <script> and <link>, defer on an inline script and on a module,
 //   disabled on a div with role=button, scope on a <td>, autocomplete="off" on a hidden field, a
 //   media value that is not a media query, a <meta> with only an id and data;
+// - whose code it is, where the page marks it (a Shopify app block, the platform's page head);
 // - and none of these for the correct forms next to them.
 // Self-contained: starts its own servers on ports 8882-8883. Run `npm run build` first.
 import { serve, serveApp, scan, want, done } from './lib.mjs';
@@ -16,12 +17,16 @@ await serveApp(APP);
 const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Made-up lantern shop: lanterns</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta property="og:title" content="Lanterns">
+<script>window.performance.mark('shopify.content_for_header.start');</script>
 <meta id="pay-config" data-shop="77" data-mode="live">
+<script>window.performance.mark('shopify.content_for_header.end');</script>
 <link rel="stylesheet" href="/wide.css" media="screen and (min-width 750px)">
 <link rel="stylesheet" href="/good.css" media="screen and (min-width: 750px)">
 <link rel="buy" href="/buy/1" payment="cards">
 <link rel="preload" href="/good.css" as="style" crossorigin>
+<!-- BEGIN app block: shopify://apps/made-up-seo-app/blocks/app-embed/1234 -->
 <script type="application/ld+json" author="made-up-seo-app">{"@type":"Store"}</script>
+<!-- END app block -->
 <script defer>window.shopReady = true;</script>
 <script type="module" defer src="/loader.js"></script>
 <script src="/app.js" defer data-app="1" nonce="abc"></script>
@@ -66,6 +71,8 @@ try {
   want(f('std-hidden-autocomplete').length === 1 && has('std-hidden-autocomplete', /"off"/), 'autocomplete="off" on a hidden field is reported, an autofill name is not', f('std-hidden-autocomplete'));
   want(f('std-media-invalid').length === 1 && has('std-media-invalid', /min-width 750px/), 'a media value that is not a media query is reported, a valid one is not', f('std-media-invalid'));
   want(f('std-meta-empty').length === 1 && has('std-meta-empty', /pay-config/), 'a <meta> with only an id and data is reported, an og: property tag is not', f('std-meta-empty'));
+  want(has('std-attr-unknown', /Another company's code: added by the app "made-up-seo-app"/) && has('std-meta-empty', /Another company's code: added by the site platform/) && !has('std-attr-unknown', /<link> has no "payment".*Another company|Another company.*<link> has no "payment"/),
+    'findings say whose code they are where the page marks it (an app block, the platform\'s page head), and nothing elsewhere', [...f('std-attr-unknown'), ...f('std-meta-empty')]);
   want(errors.length === 0, 'no errors in the app while scanning', errors.join(' | '));
 } finally {
   await done();

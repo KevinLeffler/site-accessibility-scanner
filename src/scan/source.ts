@@ -99,6 +99,29 @@ function mediaOk(q: string): boolean {
   return ok;
 }
 
+/**
+ * Whose code a place in the HTML is, where the page itself says so plainly:
+ * - Shopify marks the code it adds to every page head (the "content_for_header" object of its
+ *   theme documentation) with performance marks named shopify.content_for_header.start / .end;
+ * - Shopify wraps what an app adds through an app block or app embed in
+ *   "<!-- BEGIN app block: shopify://apps/NAME/blocks/... -->" ... "<!-- END app block -->".
+ * Anywhere else nothing is said: the theme's own code and other cases cannot be told apart reliably.
+ */
+export function originsOf(html: string): (at: number) => string {
+  const spans: [number, number, string][] = [];
+  const start = html.indexOf('shopify.content_for_header.start');
+  const end = start === -1 ? -1 : html.indexOf('shopify.content_for_header.end', start);
+  if (start !== -1 && end !== -1) spans.push([start, end, 'Another company\'s code: added by the site platform (Shopify\'s own code for the page head), not by your theme. ']);
+  for (const m of html.matchAll(/<!--\s*BEGIN app block:\s*shopify:\/\/apps\/([a-z0-9-]{1,80})\/[^>]*?-->/gi)) {
+    const close = html.indexOf('END app block', m.index! + m[0].length);
+    spans.push([m.index!, close === -1 ? html.length : close, `Another company's code: added by the app "${m[1]}" (a Shopify app block), not by your theme. `]);
+  }
+  if (!spans.length) return () => '';
+  // The innermost marked part wins (an app block can sit inside another part).
+  spans.sort((a, b) => b[0] - a[0]);
+  return (at) => spans.find(([a, b]) => at >= a && at < b)?.[2] ?? '';
+}
+
 export interface Sheet {
   /** Address of the .css file. */
   href: string;
@@ -112,9 +135,14 @@ export function htmlChecks(html: string): Issue[] {
   const issues: Issue[] = [];
   const src = blank(html);
   const found: Record<string, IssueNode[]> = {};
+  const whose = originsOf(html);
+  /** Where in the HTML the finding being added is (-1: not one place in the HTML). */
+  let here = -1;
   const push = (rule: string, n: IssueNode) => {
     const list = (found[rule] ??= []);
-    if (list.length < MAX) list.push(n);
+    if (list.length >= MAX) return;
+    const who = here >= 0 ? whose(here) : '';
+    list.push(who ? { ...n, note: who + (n.note ?? '') } : n);
   };
   const bodyAt = src.search(/<body[\s>]/i);
   // Places inside <svg> or <template>, where other rules apply.
@@ -127,6 +155,7 @@ export function htmlChecks(html: string): Issue[] {
     const name = m[1].toLowerCase();
     const at = m.index!;
     if (inForeign(at)) continue;
+    here = at;
     const line = lineAt(html, at);
     const a = () => attrs(tag.slice(name.length + 1, -1));
     const real = html.slice(at, at + tag.length);
@@ -203,6 +232,7 @@ export function htmlChecks(html: string): Issue[] {
     }
   }
 
+  here = -1;
   // Drop-downs with several pre-selected options.
   for (const m of src.matchAll(/<select\b([^>]*)>([\s\S]*?)<\/select\s*>/gi)) {
     if (/\bmultiple\b/i.test(m[1])) continue;
@@ -214,7 +244,11 @@ export function htmlChecks(html: string): Issue[] {
   }
 
   // What the HTML standard calls a parse error, and elements where they are not allowed.
-  for (const f of parseFindings(html)) push(f.rule, parseNode(html, f, shortTag));
+  for (const f of parseFindings(html)) {
+    here = f.at;
+    push(f.rule, parseNode(html, f, shortTag));
+  }
+  here = -1;
 
   // CSS inside <style> blocks of this page.
   for (const m of html.matchAll(/<style\b([^>]*)>([\s\S]*?)<\/style\s*>/gi)) {
@@ -295,6 +329,9 @@ const FEATURES: { test: (prop: string, value: string, block: Map<string, string>
   { test: (_p, v) => /\bcolor-mix\(/.test(v), name: 'color-mix()', who: 'Safari 16.1 and older, Chrome 110 and older' },
   { test: (p) => p === 'field-sizing' || p === 'interpolate-size', name: 'field-sizing / interpolate-size', who: 'Safari and Firefox' },
   { test: (p) => p === 'anchor-name' || p === 'position-anchor', name: 'anchor positioning', who: 'Safari 18 and older, Firefox' },
+  // MDN browser-compat-data (css.properties.mask): before these versions the unprefixed shorthand
+  // is read but has no effect; -webkit-mask works there.
+  { test: (p, _v, b) => p === 'mask' && !b.has('-webkit-mask'), name: 'mask without -webkit-mask', who: 'Chrome, Edge and Android browsers before version 120 (late 2023), Samsung Internet before 25, and Safari / iPhone before 15.4' },
 ];
 const SELECTOR_FEATURES: { re: RegExp; name: string; who: string }[] = [
 ];

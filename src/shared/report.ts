@@ -124,6 +124,17 @@ export function finalizeReport(report: Report): Report {
   return report;
 }
 
+/** A page whose HTML took longer than this to download is reported as slow. */
+export const SLOW_PAGE_MS = 5000;
+
+/** Keeps how long the page's HTML took to download, and reports it when that is slow. */
+export function noteDownloadTime(page: PageResult, ms: number | undefined, categories: Category[]): void {
+  if (!ms || ms <= 0 || page.error) return;
+  page.stats.downloadMs = Math.round(ms);
+  if (ms > SLOW_PAGE_MS && categories.includes('usability'))
+    page.issues.push(ruleIssue('perf-slow-page', [{ selector: 'html', html: '<html>', note: `The HTML took ${(ms / 1000).toFixed(1)} seconds to download` }]));
+}
+
 /**
  * Answers another website gives a program it will not serve, while the same link works in a
  * browser: 400, 401, 403, 405, 429 and 999 (a code some social networks use). 404 and 410 say

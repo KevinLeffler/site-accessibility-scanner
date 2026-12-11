@@ -9,7 +9,7 @@
 import type { IssueNode, LinkInfo, PageResult, Report, ScanSettings, Severity } from '../shared/types';
 import { pageLimit } from '../shared/types';
 import type { Issue } from '../shared/types';
-import { finalizeReport, makeReport, nodeKey, ruleIssue } from '../shared/report';
+import { finalizeReport, makeReport, nodeKey, noteDownloadTime, ruleIssue } from '../shared/report';
 import { cookieIssues } from './cookies';
 import { NodeInterner, packReport, unpackReport, type PackedReport } from '../shared/pack';
 import { call, isDesktop, type FetchResult, type LinkStatusRow, type SavedSignIn } from '../desktop';
@@ -355,10 +355,11 @@ export function normalizeUrl(u: string): string {
 
 async function browserFetch(url: string): Promise<FetchResult> {
   try {
+    const asked = performance.now();
     const r = await fetch(url, { redirect: 'follow', credentials: 'omit' });
     const type = r.headers.get('content-type') || '';
     const html = /html/i.test(type) || !type ? await r.text() : null;
-    return { status: r.status, finalUrl: r.url || url, contentType: type, html, bytes: html?.length ?? 0 };
+    return { status: r.status, finalUrl: r.url || url, contentType: type, html, bytes: html?.length ?? 0, ms: performance.now() - asked };
   } catch {
     return { status: 0, finalUrl: url, contentType: '', html: null, bytes: 0, error: 'blocked' };
   }
@@ -1545,6 +1546,7 @@ export class Crawler {
         const page = await scanHtml(res.html, finalUrl, this.settings, host, isDesktop ? (href) => this.css.get(href) ?? null : undefined, await this.newSheets(res.html, finalUrl), (this.kb ??= new KeyboardPlan(this.settings, this.report.pages)), this.phonePlan, (this.scriptsPlan ??= new ScriptsPlan(this.settings, this.report.pages)));
         page.status = res.status;
         page.stats.bytes = res.bytes;
+        noteDownloadTime(page, res.ms, this.settings.categories);
         if (res.cookies?.length && this.settings.categories.includes('privacy')) page.issues.push(...cookieIssues(res.cookies, finalUrl, this.cookiesSeen));
         // A tool of another company must never be able to end the scan of the site.
         await this.addFrameFindings(page).catch(() => {});
