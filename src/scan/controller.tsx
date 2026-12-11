@@ -39,6 +39,8 @@ interface Ctx {
   resume: () => void;
   /** "The site keeps refusing": leave those pages out and carry on without asking again. */
   skipRefused: () => void;
+  /** "Part of the site is at another address. Scan it too?" */
+  answerSub: (host: string, yes: boolean) => void;
   stop: () => void;
   unfinished: CrawlCheckpoint | null;
   resumeUnfinished: () => void;
@@ -191,6 +193,7 @@ export function ScanProvider({ children }: { children: ReactNode }) {
     pause: () => crawler.current?.pause(),
     resume: () => crawler.current?.resume(),
     skipRefused: () => crawler.current?.skipRefused(),
+    answerSub: (host, yes) => crawler.current?.answerSub(host, yes),
     stop: () => { crawler.current?.stop(); abort.current?.abort(); },
     unfinished,
     resumeUnfinished: () => unfinished && runCrawl(unfinished.start, unfinished.scope, unfinished.settings, unfinished),

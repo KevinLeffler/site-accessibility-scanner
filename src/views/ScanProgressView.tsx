@@ -97,6 +97,52 @@ function Refused({ url, onRetry, onSkip }: { url: string; onRetry: () => void; o
   );
 }
 
+/**
+ * A part of the site at another address (shop.example.com) refused the scan. The scan did
+ * not stop: this box says so, and lets the person pass that address's check or leave it out.
+ */
+function SubSiteBox({ ask, onAnswer }: { ask: { host: string; pages: number; check: boolean; url: string }; onAnswer: (host: string, again: boolean) => void }) {
+  const [open, setOpen] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const again = () => onAnswer(ask.host, true);
+  const done = () => {
+    setOpen(false);
+    void call('browser_person_done').catch(() => {}).finally(again);
+  };
+  useEffect(() => {
+    if (!isDesktop) return;
+    const off = listen('person-done', () => { setOpen(false); onAnswer(ask.host, true); });
+    return () => void off.then((f) => f());
+  }, [ask.host, onAnswer]);
+  const show = () => {
+    setFailed(false);
+    void call<boolean>('browser_person_open', { url: ask.url }).then((ok) => (ok ? setOpen(true) : setFailed(true)), () => setFailed(true));
+  };
+  return (
+    <div className="scan-popup" role="alertdialog" aria-labelledby="subsite-h" aria-describedby="subsite-p">
+      <h2 id="subsite-h">{ask.host} {ask.check ? 'wants proof that a person is visiting' : 'refused the scan'}</h2>
+      {open ? (
+        <>
+          <p id="subsite-p">Pass the check in the window that opened. Then press Done, and the scan checks those pages next.</p>
+          <div className="row"><button type="button" className="btn btn-primary" onClick={done}>Done</button></div>
+        </>
+      ) : (
+        <>
+          <p id="subsite-p">
+            This is a part of the site at its own address. Another company may run it (a shop or a booking service).
+            {ask.pages > 0 ? ` Its ${ask.pages.toLocaleString()} page${ask.pages === 1 ? ' is' : 's are'} set aside as not scanned.` : ' Its pages are set aside as not scanned.'} <b>The scan has not stopped</b>: it carries on with the other pages.
+          </p>
+          <div className="row">
+            <button type="button" className="btn btn-primary" onClick={() => onAnswer(ask.host, false)}>Leave it out</button>
+            {isDesktop ? <button type="button" className="btn" onClick={show}>{ask.check ? 'Open the check' : 'Open a page in a window'}</button> : <button type="button" className="btn" onClick={again}>Try again</button>}
+          </div>
+          {failed && <p>The window could not be opened.</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
 // The scan screen: a bar across the top, with the live page view under it.
 export function ScanProgressView() {
   const scan = useScan();
@@ -215,6 +261,7 @@ export function ScanProgressView() {
           </div>
         </div>
       )}
+      {s?.subAsk && <SubSiteBox key={s.subAsk.host} ask={s.subAsk} onAnswer={scan.answerSub} />}
     </section>
   );
 }

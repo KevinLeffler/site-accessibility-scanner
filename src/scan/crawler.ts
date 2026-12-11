@@ -62,6 +62,9 @@ export interface CrawlStats {
   keepsRefusing?: boolean;
   /** One of the refused pages, to open in a window so a person can see what the site says. */
   refusedUrl?: string;
+  /** A part of the site at another address (shop.example.com) refused the scan, or wants proof
+   *  of a person. Its pages are set aside and the scan carries on; the person is told. */
+  subAsk?: { host: string; pages: number; check: boolean; url: string };
   /** The settings this scan runs with, for the progress screen. */
   speed?: number;
   keyboard?: ScanSettings['keyboard'];
@@ -134,6 +137,8 @@ export interface CrawlCheckpoint {
   signedInTo?: string;
   /** Addresses a signed-in scan must not open. */
   skipped?: string[];
+  /** Sub-sites the person chose to leave out after they refused the scan. */
+  subAnswer?: Record<string, 'no'>;
 }
 
 const NON_PAGE = /\.(pdf|jpe?g|png|gif|webp|svg|avif|ico|bmp|tiff?|zip|rar|7z|gz|tgz|mp4|m4v|mp3|wav|webm|mov|avi|docx?|xlsx?|pptx?|csv|txt|xml|json|js|mjs|css|woff2?|ttf|otf|eot|exe|msi|dmg|apk|rss|atom)$/i;
@@ -146,6 +151,8 @@ const REFUSED = new Set([401, 403, 429, 503, 999]);
 const REFUSED_IN_A_ROW = 5;
 /** Told to carry on without asking: after this many refused pages in a row the scan stops asking for pages. */
 const REFUSED_GIVE_UP = 30;
+/** How long the scan waits for "scan that other address too?" once it has nothing else to do. */
+const SUB_ANSWER_WAIT_MS = Number((globalThis as { __SUB_WAIT_MS?: number }).__SUB_WAIT_MS) || 120_000;
 
 /** The file a picture address points at, without the part after "?" (the size asked for). '' = not a picture file. */
 function imageFile(u: URL): string {
@@ -514,6 +521,7 @@ export class Crawler {
       this.later = resume.later ?? [];
       this.signedInTo = resume.signedInTo ?? '';
       this.skipped = new Set(resume.skipped ?? []);
+      this.subAnswer = new Map(Object.entries(resume.subAnswer ?? {}));
       for (const p of this.report.pages) this.interner.intern(p);
       this.queue = resume.queue;
       this.seen = new Set(resume.seen);
@@ -539,7 +547,7 @@ export class Crawler {
 
   get stats(): CrawlStats {
     const pagesDone = this.report.pages.length;
-    const pagesFound = Math.min(this.seen.size, pageLimit(this.settings));
+    const pagesFound = Math.min(this.seen.size - this.heldPages, pageLimit(this.settings));
     const linksFound = pagesFound + this.linkSeen.size;
     const linksDone = Math.min(this.linksDone, linksFound);
     const elapsedMs = this.activeMs();
@@ -566,6 +574,7 @@ export class Crawler {
       personUrl: this.needsPerson ? this.personUrl : undefined,
       keepsRefusing: this.keepsRefusing && this.paused,
       refusedUrl: this.keepsRefusing ? this.refusedNow[0] : undefined,
+      subAsk: this.subBlocked.size && !this.pagesFinished ? (([host, b]) => ({ host, pages: (this.subHeld.get(host)?.items.length ?? 0) + (this.subHeld.get(host)?.listed.length ?? 0), check: b.check, url: b.url }))([...this.subBlocked][0]) : undefined,
       sizes: this.settings.categories.includes('accessibility') ? { ...this.sizes } : undefined,
       sizesOn: this.settings.phone !== false,
       sizesEvery: this.settings.sizesEvery === true,
@@ -626,6 +635,7 @@ export class Crawler {
   /** Stops and keeps what was found so far. */
   stop() {
     this.stopped = true;
+    this.wake?.();
     // A tool of another company may be open in its hidden window: close it, do not wait for it.
     if (isDesktop) void call('tool_cancel').catch(() => {});
     this.resume();
@@ -652,9 +662,121 @@ export class Crawler {
     if (u.port !== this.sitePort) return null;
     const h = bareHost(u.hostname);
     if (h === this.siteHost) return 'main';
-    if (this.settings.subdomains !== false && !IP_HOST.test(this.siteHost) && h.endsWith('.' + this.siteHost)) return 'sub';
+    if (this.settings.subdomains !== false && !IP_HOST.test(this.siteHost) && h.endsWith('.' + this.siteHost)) {
+      // The person said "leave it out": it is another website from then on (its links are still checked).
+      return this.subAnswer.get(u.host) === 'no' ? null : 'sub';
+    }
     return null;
   }
+
+  // ---------- a part of the site at another address ----------
+  // shop.example.com is often run by another company, behind its own guard. The scan finds
+  // out early: the first page it meets there is asked for next, not hours later. When that
+  // address refuses the scan, or wants proof of a person, the scan does not stop: the pages
+  // of that address are set aside, everything else carries on, and the person is told. They
+  // can pass the check (the pages then come back, first in line) or leave that address out.
+  private subAnswer = new Map<string, 'no'>();
+  /** Sub-sites that refuse the scan right now, and why. */
+  private subBlocked = new Map<string, { check: boolean; url: string }>();
+  private subHeld = new Map<string, { items: { url: string; depth: number }[]; links: { pageUrl: string; depth: number; l: LinkInfo }[]; listed: string[] }>();
+  /** Sub-sites the scan has met (their first page went to the front of the line). */
+  private subMet = new Set<string>();
+  /** Sub-sites that gave at least one page. */
+  private subGood = new Set<string>();
+  private subRefused = new Map<string, number>();
+
+  private subHost(url: string): string {
+    try {
+      const u = new URL(url);
+      return this.siteOf(u) === 'sub' ? u.host : '';
+    } catch {
+      return '';
+    }
+  }
+  private heldFor(host: string) {
+    let h = this.subHeld.get(host);
+    if (!h) this.subHeld.set(host, (h = { items: [], links: [], listed: [] }));
+    return h;
+  }
+  private get heldPages(): number {
+    let n = 0;
+    for (const h of this.subHeld.values()) n += h.items.length;
+    return n;
+  }
+
+  /** True = this newly found page waits, because its address refuses the scan right now. */
+  private holdSub(u: URL, key: string, from?: { pageUrl: string; depth: number; l: LinkInfo }): boolean {
+    if (!this.subBlocked.has(u.host) || this.siteOf(u) !== 'sub') return false;
+    const h = this.heldFor(u.host);
+    if (from) { if (h.links.length < 20_000) h.links.push(from); }
+    else if (h.listed.length < 20_000) h.listed.push(key);
+    return true;
+  }
+
+  /** That address refused: its pages in the line are set aside, and the person is told. */
+  private blockSub(host: string, check: boolean, item: { url: string; depth: number }, keep: boolean) {
+    if (!this.subBlocked.has(host)) this.subBlocked.set(host, { check, url: item.url });
+    const h = this.heldFor(host);
+    if (keep) h.items.push(item);
+    const mine = (x: { url: string }) => this.subHost(x.url) === host;
+    h.items.push(...this.queue.filter(mine));
+    this.queue = this.queue.filter((x) => !mine(x));
+    h.listed.push(...this.later.filter((url) => mine({ url })));
+    this.later = this.later.filter((url) => !mine({ url }));
+    this.emit();
+  }
+
+  /** The person's answer: try that address again (its pages go first), or leave it out. */
+  answerSub(host: string, again: boolean) {
+    const h = this.subHeld.get(host) ?? { items: [], links: [], listed: [] };
+    if (!this.subBlocked.has(host)) return;
+    this.subBlocked.delete(host);
+    this.subHeld.delete(host);
+    this.subRefused.delete(host);
+    if (!again) {
+      this.subAnswer.set(host, 'no');
+      this.subLeftOut.push({ host, pages: h.items.length + h.listed.length, why: 'left' });
+      for (const it of h.items) this.seen.delete(it.url);
+    }
+    const before = this.queue.length;
+    if (again) {
+      for (const it of h.items) { this.checkTries.delete(it.url); this.queue.push(it); }
+      const limit = pageLimit(this.settings);
+      for (const key of h.listed) {
+        if (this.seen.has(key)) continue;
+        if (this.settings.maxPages > 0) { this.later.push(key); continue; }
+        if (this.seen.size >= limit) break;
+        this.seen.add(key);
+        this.queue.push({ url: key, depth: 1 });
+      }
+    }
+    // The links go through again: pages of the site once more, or links to another website now.
+    for (const x of h.links) this.handleLinks(x.pageUrl, x.depth, [x.l]);
+    // First in line: if that address still refuses, the person hears it now, while they are there.
+    if (again) this.queue.unshift(...this.queue.splice(before));
+    this.emit();
+    this.wake?.();
+  }
+  /** Set while the page loop waits for an answer, so the answer can wake it. */
+  private wake?: () => void;
+  /** The pages ran out and a question is still open: waits up to two minutes for the answer. */
+  private async waitSubAnswer(): Promise<boolean> {
+    if (this.unattended || this.stopped || this.checkGaveUp || !this.subBlocked.size || this.report.pages.length >= pageLimit(this.settings)) return false;
+    this.status = 'Waiting for your answer';
+    this.emit();
+    await new Promise<void>((r) => { this.wake = r; setTimeout(r, SUB_ANSWER_WAIT_MS); });
+    this.wake = undefined;
+    return !this.stopped && this.queue.length + this.later.length > 0;
+  }
+  /** Still refused at the end of the pages: those addresses are left out, and the report says so. */
+  private closeSubQuestions() {
+    for (const [host, why] of [...this.subBlocked]) {
+      this.answerSub(host, false);
+      const last = this.subLeftOut[this.subLeftOut.length - 1];
+      if (last) last.why = why.check ? 'check' : 'refused';
+    }
+  }
+  private subLeftOut: { host: string; pages: number; why: 'left' | 'check' | 'refused' }[] = [];
 
   /** One address per page: other spellings of the main site (http://, no www) become its real address. */
   private canon(u: URL): string {
@@ -953,6 +1075,7 @@ export class Crawler {
         if (!this.inScope(u, 0)) continue;
         const key = this.canon(u);
         if (this.seen.has(key)) continue;
+        if (this.holdSub(u, key)) continue;
         // With a page limit, pages reached by following links go first (the ones visitors find);
         // sitemap pages wait and fill what is left of the limit.
         if (limit > 0) {
@@ -1277,9 +1400,15 @@ export class Crawler {
       // A frame that shows another page of this site is a page too: nothing else looks inside it.
       if ((l.type === 'a' || l.type === 'iframe') && this.inScope(parsed, depth)) {
         const page = this.canon(parsed);
+        if (!this.seen.has(page) && this.holdSub(parsed, page, { pageUrl, depth, l })) continue;
         if (!this.seen.has(page) && this.seen.size < pageLimit(this.settings)) {
           this.seen.add(page);
-          this.queue.push({ url: page, depth: depth + 1 });
+          // The first page met at another address of the site is asked for next: if that
+          // address refuses the scan, that is known now, not hours later.
+          if (this.siteOf(parsed) === 'sub' && !this.subMet.has(parsed.host)) {
+            this.subMet.add(parsed.host);
+            this.queue.unshift({ url: page, depth: depth + 1 });
+          } else this.queue.push({ url: page, depth: depth + 1 });
         }
         if (this.seen.has(page)) {
           this.remember(page, pageUrl, l);
@@ -1451,7 +1580,9 @@ export class Crawler {
         await this.proofStep(again, true);
         return !this.stopped && this.queue.length > 0;
       };
-      while (await more()) {
+      // Out of pages while a question about another address is open: wait a little for the answer.
+      const moreOrAnswer = async () => (await more()) || this.waitSubAnswer();
+      while (await moreOrAnswer()) {
         await this.gate();
         await this.proofStep(again);
         // No linked page is waiting: take the next page that only the sitemap lists.
@@ -1480,6 +1611,13 @@ export class Crawler {
         // The site wants a person to prove they are one. The scan never answers that itself:
         // it waits for someone to pass the check in the window it shows. Nobody there (a
         // scheduled scan): the page is left out, and never reported as a broken link.
+        const sub = this.subHost(item.url);
+        if (sub && (res.error === 'check' || this.subBlocked.has(sub))) {
+          // A sub-site wants proof of a person (or was set aside while this page was on its
+          // way): the scan does not stop for it. Its pages wait aside and the person is told.
+          this.blockSub(sub, res.error === 'check', item, true);
+          continue;
+        }
         if (res.error === 'check') {
           const tries = (this.checkTries.get(item.url) ?? 0) + 1;
           this.checkTries.set(item.url, tries);
@@ -1515,7 +1653,14 @@ export class Crawler {
         // page is not broken: it is listed as refused, and never counted as a broken link.
         const refused = REFUSED.has(res.status);
         this.report.linkStatus![item.url] = refused ? { status: 200, note: `answered ${res.status} (the site refused the scan)` } : res.status ? { status: res.status } : { status: 0, note: res.error ?? 'could not connect' };
-        if (refused) {
+        if (refused && sub) {
+          // A sub-site that never gave a page refuses its first one, or one that worked refuses
+          // page after page: set it aside and carry on.
+          this.refusedPages.add(item.url);
+          const n = (this.subRefused.get(sub) ?? 0) + 1;
+          this.subRefused.set(sub, n);
+          if (!this.subGood.has(sub) || n >= REFUSED_IN_A_ROW) this.blockSub(sub, false, item, false);
+        } else if (refused) {
           this.refusedPages.add(item.url);
           this.refusedLately.push(item);
           // A page refused a second time (after Resume) stays refused: it does not make the scan
@@ -1545,6 +1690,7 @@ export class Crawler {
             continue;
           }
         } else if (res.html) {
+          if (sub) { this.subGood.add(sub); this.subRefused.delete(sub); }
           this.refusedInARow = 0;
           this.refusedLately = [];
           this.refusedPages.delete(item.url);
@@ -1623,6 +1769,7 @@ export class Crawler {
       // The page limit ended the scan before its last look at the sign-in: say so if it is gone.
       if (!this.stopped && this.signIn?.proven && this.sinceProof && !(await this.signInWorks()))
         await this.dropSignIn('The site ended the sign-in near the end of the scan. Some of the last pages only members see may be missing.');
+      this.closeSubQuestions();
       this.pagesFinished = true;
       if (!this.stopped && (this.linkQueue.length || this.imageQueue.length)) {
         this.phase = 'links';
@@ -1674,6 +1821,10 @@ export class Crawler {
       this.report.notes!.push(`The site refused the scan on ${n} page${n === 1 ? '' : 's'} (often bot protection, or pages only some visitors may see). ${n === 1 ? 'It was' : 'They were'} not checked, and ${n === 1 ? 'is' : 'are'} not counted as broken links: ${[...this.refusedPages].slice(0, 3).join(', ')}${n > 3 ? ' ...' : ''}`);
     }
     if (this.checkGaveUp) this.report.notes!.push(`The scan stopped asking for pages after the site refused ${this.carryOn ? REFUSED_GIVE_UP : REFUSED_IN_A_ROW} in a row. ${this.checkGaveUp.toLocaleString()} more pages were found but not checked. ${this.carryOn ? 'The site most likely blocks the scan. Ask the site owner to allow it, or scan at a slower speed.' : "Run the scan yourself (not on a schedule) to pass the site's check by hand."}`);
+    for (const x of this.subLeftOut) {
+      const n = x.pages > 0 ? ` ${x.pages.toLocaleString()} page${x.pages === 1 ? '' : 's'} found there ${x.pages === 1 ? 'was' : 'were'} not checked.` : ' Its pages were not checked.';
+      this.report.notes!.push(`${x.host} is part of this site at its own address. ${x.why === 'check' ? 'It wanted proof that a person is visiting, and nobody gave it.' : x.why === 'refused' ? 'It refused the scan (often bot protection).' : 'It refused the scan, and you chose to leave it out.'}${n} Another company may run that address (a shop or a booking service).`);
+    }
     if (this.stopped) this.report.notes!.push(`The scan was stopped early after ${this.report.pages.length} pages.`);
     if (this.settings.maxPages > 0 && this.seen.size >= this.settings.maxPages) this.report.notes!.push(`Stopped at the page limit (${this.settings.maxPages} pages). Raise it in Scan options to check more.`);
     if (!isDesktop) this.report.notes!.push('From a browser, links to other sites can only be checked for "does the site answer". The desktop app checks them fully.');
@@ -1722,7 +1873,7 @@ export class Crawler {
       settings: this.settings,
       report: packReport(this.report),
       // Pages on their way, and members' pages that gave nothing while signed out, are asked for again.
-      queue: [...[...this.inflight.values()].map((x) => x.item), ...(this.signIn?.proven ? this.dropped : []), ...this.queue],
+      queue: [...[...this.inflight.values()].map((x) => x.item), ...(this.signIn?.proven ? this.dropped : []), ...this.queue, ...[...this.subHeld.values()].flatMap((h) => h.items)],
       seen: [...this.seen],
       linkQueue: [...this.linkQueue, ...this.imageQueue],
       linkSeen: [...this.linkSeen],
@@ -1733,6 +1884,7 @@ export class Crawler {
       later: this.later,
       signedInTo: this.signedInTo || undefined,
       skipped: this.skipped.size ? [...this.skipped] : undefined,
+      subAnswer: this.subAnswer.size ? Object.fromEntries(this.subAnswer) : undefined,
     };
     await call('checkpoint_save', { json: JSON.stringify(cp) }).catch(() => {});
   }

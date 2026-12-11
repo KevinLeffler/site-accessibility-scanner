@@ -2,8 +2,10 @@
 // visitors to prove they are a person:
 // - the shop's pages are asked for by the app's browser engine too (a window of their own),
 //   not by the plain downloader, which such a guard refuses outright;
-// - the scan stops and asks for a person, the check window opens at the SHOP's address,
-//   and after the person passed it every page of both addresses is checked.
+// - the scan does not stop: the shop's pages are set aside, the other pages are checked, and
+//   a box says the shop wants proof of a person;
+// - "Open the check" opens the window at the SHOP's address, and after the person passed it
+//   every page of both addresses is checked.
 // Desktop test: runs the app off the screen. Port 8868, made-up *.localhost names.
 import { spawn, execFile } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
@@ -36,14 +38,15 @@ await serve(PORT, (req, res) => {
   const html = (t) => res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(req.method === 'HEAD' ? '' : t);
   if (!shop) {
     if (path === '/robots.txt') return res.writeHead(200, { 'content-type': 'text/plain' }).end('User-agent: *\nAllow: /\n');
-    if (path === '/') { hits.pages++; return html(page('Made-up tea shop', Array.from({ length: PAGES - 1 }, (_, i) => `<p><a href="${SHOP}/tea-${i + 1}.html">Tea ${i + 1}</a></p>`).join(''))); }
+    if (path === '/') { hits.pages++; return html(page('Made-up tea shop', '<p><a href="/about.html">About</a></p>' + Array.from({ length: PAGES - 2 }, (_, i) => `<p><a href="${SHOP}/tea-${i + 1}.html">Tea ${i + 1}</a></p>`).join(''))); }
+    if (path === '/about.html') { hits.pages++; hits.about = (hits.about ?? 0) + 1; return html(page('About', '<p>Made-up words.</p>')); }
     return res.writeHead(404, { 'content-type': 'text/html' }).end('<!doctype html><title>404</title>');
   }
   // The shop: everything behind the check, its robots.txt too.
   const ok = /(^|;\s*)passed=1/.test(req.headers.cookie || '');
   if (path === '/pass') { hits.pass++; return res.writeHead(200, { 'set-cookie': 'passed=1; Path=/', 'content-type': 'text/plain' }).end('ok'); }
   if (path === '/check-ran') { hits.checkRan++; return res.writeHead(204).end(); }
-  if (!ok) { hits.checks++; return res.writeHead(403, { 'cf-mitigated': 'challenge', 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(req.method === 'HEAD' ? '' : CHECK); }
+  if (!ok) { hits.checks++; (hits.paths ??= []).push(req.method + ' ' + path + ' ' + (req.headers['user-agent'] || '').slice(0, 30)); return res.writeHead(403, { 'cf-mitigated': 'challenge', 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(req.method === 'HEAD' ? '' : CHECK); }
   if (path === '/robots.txt') return res.writeHead(200, { 'content-type': 'text/plain' }).end('User-agent: *\nAllow: /\n');
   if (/^\/tea-\d\.html$/.test(path)) { hits.pages++; return html(page('Tea ' + path.match(/\d/)[0], '<p>A tea that does not exist.</p>')); }
   res.writeHead(404, { 'content-type': 'text/html' }).end('<!doctype html><title>404</title>');
@@ -80,23 +83,28 @@ try {
   await main.fill('#address', SITE + '/');
   await main.click('.toolbar button:has-text("Start check")');
 
-  // The scan stops and asks for a person.
-  await main.waitForSelector('.scanbar-note button:has-text("Open the check")', { timeout: 60000 });
+  // The scan carries on, and a box says the shop wants proof of a person.
+  await main.waitForSelector('.scan-popup button:has-text("Open the check")', { timeout: 60000 });
+  await until('the other page of the main address to be checked', () => hits.about >= 1, 60000);
+  want(!(await main.locator('.scanbar.paused').count()), 'the scan did not stop for the shop\'s check');
+  // (A page or two of the shop may already have been on its way when the check was seen.)
+  await sleep(2500);
   const checksAtStop = hits.checks;
-  await sleep(2000);
-  want(hits.checks === checksAtStop, 'while it waits for a person, the scan asks the site for nothing', { before: checksAtStop, after: hits.checks });
+  want(checksAtStop <= 5, 'the shop is asked for a few pages at most before it is set aside', hits.paths);
+  await sleep(2500);
+  want(hits.checks === checksAtStop, 'while the box waits, the scan asks the shop for nothing', { before: checksAtStop, after: hits.checks, paths: hits.paths });
   want(hits.pass === 0 && hits.checkRan === 0, 'the scan never pressed the check, nor ran its page', hits);
   passedBeforeOpen = hits.pass;
 
   // The person: open the check, pass it in the window, press Done.
-  await main.click('.scanbar-note button:has-text("Open the check")');
+  await main.click('.scan-popup button:has-text("Open the check")');
   const check = await until('the check window', async () => {
     for (const c of browser.contexts()) for (const p of c.pages()) if (p.url().startsWith(SHOP) && (await p.title().catch(() => '')).includes('moment')) return p;
     return null;
   });
   await check.click('#pass');
   await until('the page behind the check', async () => /^Tea \d$/.test(await check.title()));
-  await main.click('.scanbar-note button:has-text("Done")');
+  await main.click('.scan-popup button:has-text("Done")');
 
   await main.waitForFunction(() => location.hash.startsWith('#/report/'), null, { timeout: 120000 });
   await main.waitForSelector('.report-head', { timeout: 20000 });
