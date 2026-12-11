@@ -114,7 +114,7 @@ try {
 await browser?.close().catch(() => {});
 app.kill(); // only the copy this check started
 const seen = (await watched).trim().split(/\r?\n/).filter((l) => l.startsWith('LOOK '));
-want(seen.length > 20 && !seen.some((l) => l.includes('front=True')), `no window of the app or its browser parts was ever in front (${seen.length} looks)`, seen.filter((l) => l.includes('front=True')).length);
+want(seen.length > 20 && !seen.some((l) => l.includes('front=True')), `no window of the app or its browser parts was ever in front (${seen.length} looks)`, [...new Set(seen.filter((l) => l.includes('front=True')).map((l) => l.split(' onscreen=')[0]))]);
 const shown = [...new Set(seen.map((l) => l.split('onscreen=')[1] || '').filter(Boolean))];
 want(shown.length === 0, 'nothing of the app was ever on the screen: no window, no question box of the browser', shown);
 await sleep(1500);

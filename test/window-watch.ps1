@@ -2,7 +2,7 @@ param([uint32]$RootPid, [int]$Seconds = 120)
 # Watches one program and every program it started (the app and its browser parts):
 # four times a second, is one of their windows in front, and is one of them on a screen?
 # A desktop test starts this next to the test copy of the app and reads the lines after.
-# Prints "LOOK front=<True|False> onscreen=<class@left,top widthxheight / ...>".
+# Prints "LOOK front=<True|False> [frontwin=<class|title|pid|root>] onscreen=<class@left,top widthxheight / ...>".
 $src = @'
 using System;
 using System.Collections.Generic;
@@ -15,6 +15,7 @@ public static class WinWatch {
   delegate bool EnumProc(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
@@ -58,7 +59,10 @@ public static class WinWatch {
         }
         return true;
       }, IntPtr.Zero);
-      Console.WriteLine("LOOK front=" + tree.Contains(fp) + " onscreen=" + string.Join(" / ", on.ToArray()));
+      // When a window of the tree is in front, say which one: its class, title and program number.
+      string which = "";
+      if (tree.Contains(fp)) { IntPtr fw = GetForegroundWindow(); var fc = new StringBuilder(80); GetClassName(fw, fc, 80); var ft = new StringBuilder(120); GetWindowText(fw, ft, 120); which = " frontwin=" + fc + "|" + ft + "|pid" + fp + "|root" + root; }
+      Console.WriteLine("LOOK front=" + tree.Contains(fp) + which + " onscreen=" + string.Join(" / ", on.ToArray()));
       Thread.Sleep(250);
     }
   }
