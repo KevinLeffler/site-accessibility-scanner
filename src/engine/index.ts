@@ -34,6 +34,11 @@ export interface EngineOptions {
   part?: 'main' | 'sizes';
   /** In the 'sizes' frame on a page that gets the full checks (phoneDeep): the other widths to look at before the phone width. */
   sizes?: number[];
+  /**
+   * Load every picture of the page, also the ones marked to load only when scrolled to
+   * (loading="lazy"), so the browser itself says which pictures work. Set in the app's 'main' frame.
+   */
+  loadPictures?: boolean;
 }
 
 /** The other screen sizes (see OTHER_WIDTHS in scan/runner.ts): a small laptop and a tablet. */
@@ -717,6 +722,34 @@ function pictureShown(el: Element, u: URL): boolean {
   return !!got && got.origin === u.origin && got.pathname === u.pathname;
 }
 
+/**
+ * Pictures marked loading="lazy" only load once a visitor scrolls near them, and the ones in
+ * closed menus and sliders never do while the page is checked. Here they are all asked for now.
+ * The page is left as the site wrote it: the attribute is set to "eager" for a moment (that
+ * starts the download) and then given its own value back, which the browser does not undo.
+ * So every check that reads loading="lazy" sees the page's own value.
+ */
+function loadEveryPicture() {
+  for (const img of document.querySelectorAll<HTMLImageElement>('img[loading]')) {
+    const own = img.getAttribute('loading')!;
+    if (own.trim().toLowerCase() !== 'lazy') continue;
+    try {
+      img.loading = 'eager';
+    } finally {
+      img.setAttribute('loading', own);
+    }
+  }
+}
+
+/** Longest wait at the end of a page's checks for pictures still on their way. */
+export const PICTURE_WAIT_MS = 1500;
+
+/** Waits (PICTURE_WAIT_MS at most) while pictures the links list has not seen load yet are still loading. */
+async function waitForPictures() {
+  const end = performance.now() + PICTURE_WAIT_MS;
+  while (performance.now() < end && slowPictures.some(([el, link]) => !link.loaded && !el.complete)) await new Promise((r) => setTimeout(r, 50));
+}
+
 /** Pictures still loading when the links were read often have arrived by the end of the checks. */
 function lookAgainAtPictures() {
   for (const [el, link] of slowPictures) {
@@ -803,6 +836,8 @@ export async function scanDocument(opts: EngineOptions = {}): Promise<PageResult
   document.querySelectorAll('script[data-sitescan]').forEach((s) => s.remove());
   const settings = { ...DEFAULT_SETTINGS, ...(opts.settings ?? {}) };
   const pageUrl = opts.pageUrl ?? location.href;
+  // First, so the pictures download while the page is checked.
+  if (opts.loadPictures) loadEveryPicture();
   const issues: Issue[] = [];
   const a11y = settings.categories.includes('accessibility');
   // Folded sections open with one click, so what is inside them is part of the page:
@@ -904,6 +939,7 @@ export async function scanDocument(opts: EngineOptions = {}): Promise<PageResult
   }
   const desc = document.head?.querySelector('meta[name="description" i]')?.getAttribute('content')?.trim();
   const canonical = document.querySelector('link[rel~="canonical" i]')?.getAttribute('href') ?? undefined;
+  if (opts.loadPictures) await waitForPictures();
   lookAgainAtPictures();
   const result: PageResult = {
     url: pageUrl,

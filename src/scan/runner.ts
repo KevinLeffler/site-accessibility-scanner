@@ -149,7 +149,11 @@ function prepareHtml(html: string, pageUrl: string, settings: ScanSettings, id: 
   // Trying keyboard focus inside the page can pull focus out of the app; skip it while someone is typing.
   const el = document.activeElement;
   const typing = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement;
-  const opts = JSON.stringify({ pageUrl, settings, focusCheck: !typing && part !== 'sizes', keyboard, phoneDeep, part, sizes: part === 'sizes' && phoneDeep ? OTHER_WIDTHS : undefined }).replace(/</g, '\\u003c');
+  // The wide-screen frame loads every picture, so the browser says which ones work and the
+  // link check does not have to ask for them again. Only when links are checked; the phone
+  // frame shares the browser's store of downloaded files, so it does not ask a second time.
+  const loadPictures = part === 'main' && !!settings.checkLinks && settings.categories.includes('links');
+  const opts = JSON.stringify({ pageUrl, settings, focusCheck: !typing && part !== 'sizes', keyboard, phoneDeep, part, sizes: part === 'sizes' && phoneDeep ? OTHER_WIDTHS : undefined, loadPictures }).replace(/</g, '\\u003c');
   const boot = doc.createElement('script');
   // The desktop app puts the checker straight into the page (no extra request);
   // the browser version loads it by address.
