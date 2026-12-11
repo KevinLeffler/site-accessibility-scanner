@@ -59,7 +59,8 @@ try {
     let shown = null;
     while (Date.now() < end && !(await page.evaluate(() => location.hash.startsWith('#/report/')))) {
       const now = await page.evaluate(() => {
-        const box = (sel) => { const f = document.querySelector(sel); return f ? { w: f.offsetWidth, h: f.offsetHeight, seen: getComputedStyle(f).opacity !== '0' } : null; };
+        // Once the scan ends the stage is put away (display: none) a moment before the report opens: not a size change.
+        const box = (sel) => { const f = document.querySelector('.preview-stage:not(.idle) ' + sel); return f ? { w: f.offsetWidth, h: f.offsetHeight, seen: getComputedStyle(f).opacity !== '0' } : null; };
         return { desktop: box('.preview-screen.desktop .scan-frame'), phone: box('.preview-screen.phone .scan-frame:not(.loading)'), a: document.querySelector('.preview-screen.desktop')?.getBoundingClientRect().right, b: document.querySelector('.preview-screen.phone')?.getBoundingClientRect().left };
       }).catch(() => null);
       if (now?.desktop) widths.add(now.desktop.w);
