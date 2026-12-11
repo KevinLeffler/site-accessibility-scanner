@@ -37,6 +37,8 @@ interface Ctx {
   startQuick: (job: QuickJob) => void;
   pause: () => void;
   resume: () => void;
+  /** "The site keeps refusing": leave those pages out and carry on without asking again. */
+  skipRefused: () => void;
   stop: () => void;
   unfinished: CrawlCheckpoint | null;
   resumeUnfinished: () => void;
@@ -188,6 +190,7 @@ export function ScanProvider({ children }: { children: ReactNode }) {
     startCheck, startQuick,
     pause: () => crawler.current?.pause(),
     resume: () => crawler.current?.resume(),
+    skipRefused: () => crawler.current?.skipRefused(),
     stop: () => { crawler.current?.stop(); abort.current?.abort(); },
     unfinished,
     resumeUnfinished: () => unfinished && runCrawl(unfinished.start, unfinished.scope, unfinished.settings, unfinished),

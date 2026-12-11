@@ -341,7 +341,7 @@ pub async fn browser_person_open(app: AppHandle, url: String) -> Result<bool, St
     crate::tool::ask(&win, "sessionStorage.setItem('__sitescanPerson', '1'); 'ok'".into(), Duration::from_secs(5)).await.ok_or("The window did not answer.")?;
     win.navigate(target).map_err(|e| e.to_string())?;
     let host = url::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
-    let _ = win.set_title(&format!("{host} asks you to prove you are a person. Pass the check, then press Done in Site Accessibility Scanner."));
+    let _ = win.set_title(&format!("{host}: pass any check this page shows, then press Done in Site Accessibility Scanner."));
     if crate::quiet_windows() {
         crate::show_quietly(&win);
     } else {

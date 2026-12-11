@@ -60,6 +60,8 @@ export interface CrawlStats {
   personUrl?: string;
   /** The site refused several pages in a row: the scan waits for the person to choose. */
   keepsRefusing?: boolean;
+  /** One of the refused pages, to open in a window so a person can see what the site says. */
+  refusedUrl?: string;
   /** The settings this scan runs with, for the progress screen. */
   speed?: number;
   keyboard?: ScanSettings['keyboard'];
@@ -142,6 +144,8 @@ const CHECKPOINT_EVERY_MS = 90_000;
 const REFUSED = new Set([401, 403, 429, 503, 999]);
 /** After this many refused pages in a row the scan stops asking (and waits, if someone is there). */
 const REFUSED_IN_A_ROW = 5;
+/** Told to carry on without asking: after this many refused pages in a row the scan stops asking for pages. */
+const REFUSED_GIVE_UP = 30;
 
 /** The file a picture address points at, without the part after "?" (the size asked for). '' = not a picture file. */
 function imageFile(u: URL): string {
@@ -454,6 +458,22 @@ export class Crawler {
   /** The site refused page after page: the scan waits for the person to press Resume. */
   private keepsRefusing = false;
   private checkGaveUp = 0;
+  /** Pages asked for a second time after Resume. Refused again, they stay refused and the scan moves on. */
+  private askedAgain = new Set<string>();
+  /** The pages Resume will ask for again (the ones that made the scan stop and ask). */
+  private refusedNow: string[] = [];
+  /** The person chose "carry on without these pages": the scan no longer stops to ask. */
+  private carryOn = false;
+
+  /** Leaves the refused pages out and carries on, without stopping to ask again. */
+  skipRefused() {
+    if (!this.keepsRefusing) return;
+    this.carryOn = true;
+    const skip = new Set(this.refusedNow);
+    this.queue = this.queue.filter((x) => !skip.has(x.url));
+    this.linksDone++;
+    this.resume();
+  }
 
   /** Waits for someone to pass the site's "are you a person?" check, then carries on. */
   private async waitForPerson(url: string) {
@@ -545,6 +565,7 @@ export class Crawler {
       needsPerson: this.needsPerson && this.paused,
       personUrl: this.needsPerson ? this.personUrl : undefined,
       keepsRefusing: this.keepsRefusing && this.paused,
+      refusedUrl: this.keepsRefusing ? this.refusedNow[0] : undefined,
       sizes: this.settings.categories.includes('accessibility') ? { ...this.sizes } : undefined,
       sizesOn: this.settings.phone !== false,
       sizesEvery: this.settings.sizesEvery === true,
@@ -1497,8 +1518,12 @@ export class Crawler {
         if (refused) {
           this.refusedPages.add(item.url);
           this.refusedLately.push(item);
-          if (++this.refusedInARow >= REFUSED_IN_A_ROW && !this.signIn?.proven) {
-            if (this.unattended) {
+          // A page refused a second time (after Resume) stays refused: it does not make the scan
+          // stop and ask again, or Resume would ask for the same pages for ever.
+          const second = this.askedAgain.has(item.url);
+          const limit = this.carryOn ? REFUSED_GIVE_UP : REFUSED_IN_A_ROW;
+          if (!second && ++this.refusedInARow >= limit && !this.signIn?.proven) {
+            if (this.unattended || this.carryOn) {
               this.checkGaveUp = this.queue.length + this.later.length;
               this.linksDone++;
               break;
@@ -1511,6 +1536,8 @@ export class Crawler {
             inflight.clear();
             this.fetchGen++; // pages waiting for their turn are not asked for after all
             for (const it of again.reverse()) this.queue.unshift(it);
+            for (const it of again) this.askedAgain.add(it.url);
+            this.refusedNow = again.map((x) => x.url);
             this.keepsRefusing = true;
             this.pause();
             await this.gate();
@@ -1646,7 +1673,7 @@ export class Crawler {
       const n = this.refusedPages.size;
       this.report.notes!.push(`The site refused the scan on ${n} page${n === 1 ? '' : 's'} (often bot protection, or pages only some visitors may see). ${n === 1 ? 'It was' : 'They were'} not checked, and ${n === 1 ? 'is' : 'are'} not counted as broken links: ${[...this.refusedPages].slice(0, 3).join(', ')}${n > 3 ? ' ...' : ''}`);
     }
-    if (this.checkGaveUp) this.report.notes!.push(`The scan stopped asking for pages after the site refused ${REFUSED_IN_A_ROW} in a row. ${this.checkGaveUp.toLocaleString()} more pages were found but not checked. Run the scan yourself (not on a schedule) to pass the site's check by hand.`);
+    if (this.checkGaveUp) this.report.notes!.push(`The scan stopped asking for pages after the site refused ${this.carryOn ? REFUSED_GIVE_UP : REFUSED_IN_A_ROW} in a row. ${this.checkGaveUp.toLocaleString()} more pages were found but not checked. ${this.carryOn ? 'The site most likely blocks the scan. Ask the site owner to allow it, or scan at a slower speed.' : "Run the scan yourself (not on a schedule) to pass the site's check by hand."}`);
     if (this.stopped) this.report.notes!.push(`The scan was stopped early after ${this.report.pages.length} pages.`);
     if (this.settings.maxPages > 0 && this.seen.size >= this.settings.maxPages) this.report.notes!.push(`Stopped at the page limit (${this.settings.maxPages} pages). Raise it in Scan options to check more.`);
     if (!isDesktop) this.report.notes!.push('From a browser, links to other sites can only be checked for "does the site answer". The desktop app checks them fully.');

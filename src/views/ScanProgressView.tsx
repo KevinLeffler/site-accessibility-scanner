@@ -63,6 +63,40 @@ function PersonCheck({ url, onDone }: { url: string; onDone: () => void }) {
   );
 }
 
+/** The site refused page after page: look at one in a window, leave them out, or try again. */
+function Refused({ url, onRetry, onSkip }: { url: string; onRetry: () => void; onSkip: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const done = () => {
+    setOpen(false);
+    void call('browser_person_done').catch(() => {}).finally(onRetry);
+  };
+  useEffect(() => {
+    if (!isDesktop) return;
+    const off = listen('person-done', () => { setOpen(false); onRetry(); });
+    return () => void off.then((f) => f());
+  }, [onRetry]);
+  const show = () => {
+    setFailed(false);
+    void call<boolean>('browser_person_open', { url }).then((ok) => (ok ? setOpen(true) : setFailed(true)), () => setFailed(true));
+  };
+  if (open) {
+    return (
+      <span className="scanbar-note" role="alert">
+        Look at the page in the window that opened. If it asks you to prove you are a person, do that. Then press <button type="button" className="btn btn-primary scanbar-note-btn" onClick={done}>Done</button>
+      </span>
+    );
+  }
+  return (
+    <span className="scanbar-note" role="alert">
+      The site refused the last 5 pages. That is often bot protection, or pages only signed-in visitors may see.
+      <button type="button" className="btn btn-primary scanbar-note-btn" onClick={onSkip}>Carry on without them</button>
+      {isDesktop && url && <button type="button" className="btn scanbar-note-btn" onClick={show}>Open one in a window</button>}
+      {' '}Resume asks for them once more.{failed && ' The window could not be opened.'}
+    </span>
+  );
+}
+
 // The scan screen: a bar across the top, with the live page view under it.
 export function ScanProgressView() {
   const scan = useScan();
@@ -129,7 +163,7 @@ export function ScanProgressView() {
         <span>{s?.remainingMs != null ? <><b>~{fmtDuration(s.remainingMs)}</b> to go</> : 'working out the time left'}</span>
         {s?.slowed && !s.paused && <span className="scanbar-note">The site asked for a break, so the scan slowed down.</span>}
         {s?.paused && !s.needsSignIn && !s.needsPerson && !s.keepsRefusing && <span className="scanbar-note">Nothing is lost. Press Resume to carry on.</span>}
-        {s?.keepsRefusing && <span className="scanbar-note" role="alert">The site refused the last 5 pages, often a sign of bot protection. Press Resume to try again, or Stop and see results.</span>}
+        {s?.keepsRefusing && <Refused url={s.refusedUrl ?? ''} onRetry={scan.resume} onSkip={scan.skipRefused} />}
         {s?.needsPerson && <PersonCheck url={s.personUrl ?? ''} onDone={scan.resume} />}
         {s?.needsSignIn && (
           <span className="scanbar-note" role="alert">
