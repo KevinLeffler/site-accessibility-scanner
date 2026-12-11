@@ -77,6 +77,8 @@ export function toFullList(report: Report, opts: FixPlanOptions = {}): string {
         pageCount: el.pages.length,
         pages: many ? el.pages.slice(0, 5) : el.pages,
         ...(many ? { sharedTemplate: true } : {}),
+        // Where the fix most likely is: code many pages share, or this one page (often its content).
+        likelySource: el.pages.length >= 3 ? 'shared code' : el.pages.length === 1 ? 'this page' : 'shared code or these pages',
       };
       out.push(J(place) + (k < p.elements.length - 1 ? ',' : ''));
     });
@@ -100,16 +102,27 @@ export const FIX_PLAN_FILE = 'ACCESSIBILITY-FIXES.md';
 
 /** Short prompt to paste into Claude Code (or another coding agent). */
 export function agentPrompt(report: Report, fullList = false): string {
+  // Short on purpose. The rules live in the plan file ("Instructions for the coding agent"),
+  // which travels with the files even when the owner types a prompt of their own. Only what
+  // must be said before the agent opens the file is said here.
   return [
-    `Read ${FIX_PLAN_FILE} in this project.${fullList ? ` It shows a few examples per problem; ${FULL_LIST_FILE} next to it lists every place. Work through every place in that file, not only the examples.` : ''} The plan is an automated scan of ${siteName(report)} for accessibility (${standardText(report.settings)} / ADA) and general website problems.`,
-    'For each issue, find the template, component or source file that produces the HTML shown (the pages may be built from shared layouts, so fix the shared source once instead of the generated output).',
-    `Each issue says its WCAG level: A (the minimum), AA (the usual legal target: ADA settlements and US rules use WCAG 2.1 AA), AAA (extra) or best practice. My main target is level ${targetLevel(report)}, but the whole list is in scope: every problem fixed lowers the error count.`,
-    'Work in two passes. Pass 1: make every fix a visitor cannot see, at every level, without asking (labels, alt text, ARIA, page language, link and code fixes). Work from "Critical" down.',
-    'Pass 2: anything a visitor could see (colours, sizes, spacing, layout, wording, images, new or removed content) needs my yes first. Give me ONE list of the visible changes you propose, grouped under the headings "Level A", "Level AA", "Level AAA" and "Best practice". For each: what changes, old value -> new value, why, and where (for example "link colour #8a8a8a -> #6b6b6b: AA contrast needs 4.5:1, now 3.2:1, site footer"). Say which groups my target needs and which are optional. Then stop and wait. I will tell you which groups or items to do.',
-    'For each visible change, show me how the real page will look at full width, before and after, not only a cut-out sample, and say what else moves (alignment, empty space, other elements).',
-    'Prefer the smallest visible change that meets each level. After any visible change, check the changed pages on a wide screen and on a phone against how they looked before. If a page looks unbalanced or broken (a big empty area, text no longer lined up with headings or images), fix it or undo it and tell me.',
-    'Do not delete content to make an error go away.',
-    'When done, give me a short list of what you changed, and anything you could not fix or that needs my decision (alt text wording, PDFs, captions).',
+    `Read ${FIX_PLAN_FILE}. I attached it to this message, or it is in this project. If you cannot find it, ask me.`,
+    `It is an automated scan of ${siteName(report)} for accessibility (${standardText(report.settings)} / ADA) and general website problems. My main target is WCAG level ${targetLevel(report)}.`,
+    ...(fullList ? [`${FULL_LIST_FILE} lists every place for each problem; the plan shows only a few examples. If you do not have that file, tell me, and do not act as if the examples were the whole list.`] : []),
+    '',
+    'Follow the "Instructions for the coding agent" section in that file. If this message and the file disagree, the file wins.',
+    '',
+    'Three rules come first:',
+    '1. Do not change the live site. Work on a copy: a duplicate theme, a branch, or a staging copy. If you cannot make a copy, stop and ask me. Do not publish. I publish.',
+    '2. A scan can be wrong. Before you fix a problem, check it on 2 or 3 of its places on the real page, after the page has finished loading. If it is not real, change nothing and list it as a false alarm, with what you checked and what you saw. If you cannot open the pages, tell me, and do not guess.',
+    '3. Anything a visitor could see needs my yes first. Give me one list, then stop and wait.',
+    '',
+    'When done, give me a short list of:',
+    '- what you changed',
+    '- the false alarms you skipped, and why',
+    '- fixes in content you could not reach (page address and the exact change)',
+    '- every alt text you wrote',
+    '- anything that needs my decision',
   ].join('\n');
 }
 
@@ -128,23 +141,31 @@ export function toMarkdown(report: Report, opts: FixPlanOptions = {}): string {
   L.push('');
   L.push('## Instructions for the coding agent');
   L.push('');
-  L.push('You are fixing the source code of the website described below.');
+  L.push('You are fixing the website described below. These instructions come with the plan: if a message from the owner and this file disagree, this file wins, unless the owner says otherwise after reading it.');
   L.push('');
   const target = targetLevel(report);
-  L.push(`1. Work top to bottom. Issues are sorted by priority: **Critical**, **High**, **Medium**, **Low**. The owner's target is **WCAG level ${target}** (see **WCAG levels** below): each issue says its level.`);
-  L.push('2. Each issue lists distinct elements: a CSS selector, an HTML snippet and the pages it is on. Use them to find the template, component or file that produces that HTML. Many sites build pages from shared layouts (header, footer, product card): fix the shared source once.');
-  L.push('3. Fix the cause, not the symptom. Do not hide elements, delete content or add `aria-hidden` just to silence a check.');
-  L.push('4. **Every level is in scope**, including AAA and best practices: each fix lowers the error count. Work in two passes:');
-  L.push('   - **Pass 1, no need to ask:** make every fix a visitor cannot see, at every level (form labels, alt text, ARIA, page language, link and code fixes).');
-  L.push('   - **Pass 2, ask first:** for anything a visitor could see (colours, font sizes, spacing, layout, wording, images, adding or removing content), give the owner ONE list of proposed changes grouped under the headings **Level A**, **Level AA**, **Level AAA** and **Best practice**. For each: what changes, the old value, the new value, why, and where (for example "link colour #8a8a8a -> #6b6b6b: AA contrast needs 4.5:1, now 3.2:1, site footer"). Say which groups the target level needs and which are optional. Then stop and wait, and make only what the owner approves. Prefer the smallest visible change that meets each level.');
+  // Numbered as they are added, so a rule that only some plans have cannot break the count.
+  let step = 0;
+  const rule = (text: string) => L.push(`${++step}. ${text}`);
+  rule('**Do not change the live site.** Work on a copy: a duplicate theme, a branch, or a staging copy. If you cannot make a copy, stop and ask the owner. Do not publish: the owner publishes.');
+  rule('**A scan can be wrong.** Before you fix a problem, check it on 2 or 3 of its places on the real page, after the page has finished loading and its animations have ended. If the problem is not real, change nothing for it: list it as a false alarm, with what you checked and what you saw (for example "the scan says #cacaca on white; the settled page shows #1f1f1f, 16:1"). A false alarm needs that proof: "it looked fine" is not enough. If you cannot open the pages, say so and do not guess.');
+  rule(`Work top to bottom. Issues are sorted by priority: **Critical**, **High**, **Medium**, **Low**. The owner's target is **WCAG level ${target}** (see **WCAG levels** below): each issue says its level.`);
+  rule('**Find where to fix it.** Each issue lists distinct elements: a CSS selector, an HTML snippet and the pages it is on.');
+  L.push('   - **Shared code:** a place on many pages comes from a template, component or layout (header, footer, product card). Fix the shared source once, not the generated pages.');
+  L.push('   - **Content:** a place on one page is often in text the owner edits (a product description, a blog post, a page, an image\'s alt text), not in code. Fix it where it is edited. If you cannot reach it, list it for the owner with the page address and the exact change.');
+  L.push("   - **Another company's code:** see the rule about it below. Change nothing.");
+  rule('Fix the cause, not the symptom. Do not hide elements, delete content or add `aria-hidden` just to silence a check.');
+  rule('**Every level is in scope**, including AAA and best practices. The aim is a site that works for people, not a lower count: never make a change only to make a number go down. Work in two passes:');
+  L.push('   - **Pass 1, no need to ask:** make every fix a visitor cannot see, at every level (form labels, alt text, ARIA, page language, link and code fixes). Giving keyboard users back the browser\'s own focus ring (removing an `outline: none` that hides it) also belongs here.');
+  L.push('   - **Pass 2, ask first:** for anything a visitor could see (colours, font sizes, spacing, layout, wording, images, adding or removing content, a focus ring you design yourself), give the owner ONE list of proposed changes grouped under the headings **Level A**, **Level AA**, **Level AAA** and **Best practice**. For each: what changes, the old value, the new value, why, and where (for example "link colour #8a8a8a -> #6b6b6b: AA contrast needs 4.5:1, now 3.2:1, site footer"). Say which groups the target level needs and which are optional. Then stop and wait, and make only what the owner approves. Prefer the smallest visible change that meets each level.');
   L.push('   - **Show the real result.** For each visible change, show how the real page will look, at full width, before and after (a screenshot or a preview of the whole section), not only a cut-out sample. Say what else moves: alignment, empty space, other elements. The owner decides from that picture, so it must match what you will build.');
   L.push('   - **Check after every visible change.** Look at the changed pages on a wide screen and on a phone, and compare them with before. If the page looks unbalanced or broken (a big empty area, text no longer lined up with headings or images, things overlapping or cut off), fix it or undo it, and tell the owner.');
-  L.push('5. For alt text, describe what the image shows or does. If an image is only decoration, use `alt=""`. If you cannot tell what an image shows, write a TODO and list it for the owner.');
-  L.push('6. Items under **Needs manual review** cannot be confirmed by a tool. Make a sensible fix where possible and list the rest for the owner.');
-  L.push("7. **Another company's code is not yours to change.** A place marked \"another company's code\" (a style file loaded from another website, or a tool in a frame: its selector has `>>` in it, the frame first, then the element inside the tool) is not in this site's source. Change nothing for it. List those places for the owner: the report in the app has a ready-made email for each company. If the owner decides to replace the tool, that is a new task.");
-  L.push('8. When finished, summarise what you changed and what is left. The owner will re-scan to confirm.');
-  if (full) L.push(`9. **This plan shows up to ${MAX_EXAMPLES} places per problem.** \`${FULL_LIST_FILE}\`, next to this file, lists every place, one per line, with the same problem numbers. Where a problem says "more in the full list", work through all its places in that file.`);
-  if (problems.some((p) => p.rule === 'use-spelling')) L.push(`${full ? 10 : 9}. Spelling: see the **Spelling** section near the end. Typo fixes change what visitors read, so list the real typos and ask the owner before fixing them; hand correct words back to the owner in the dictionary block it describes.`);
+  rule('For alt text, describe what the image shows or does. If an image is only decoration, use `alt=""`. If you cannot tell what an image shows, write a TODO and list it for the owner. Keep a list of every alt text you write: the owner checks the wording.');
+  rule('Items under **Needs manual review** cannot be confirmed by a tool. Make a sensible fix where possible and list the rest for the owner.');
+  rule("**Another company's code is not yours to change.** A place marked \"another company's code\" (a style file loaded from another website, or a tool in a frame: its selector has `>>` in it, the frame first, then the element inside the tool) is not in this site's source. Change nothing for it. List those places for the owner: the report in the app has a ready-made email for each company. If the owner decides to replace the tool, that is a new task.");
+  rule('When finished, give the owner a short list of: what you changed; the false alarms you skipped, and why; fixes in content you could not reach (page address and the exact change); every alt text you wrote; anything that needs their decision. The owner will re-scan to confirm.');
+  if (full) rule(`**This plan shows up to ${MAX_EXAMPLES} places per problem.** \`${FULL_LIST_FILE}\`, next to this file, lists every place, one per line, with the same problem numbers. Where a problem says "more in the full list", work through all its places in that file. Each place there says \`likelySource\`: "shared code" (on several pages) or "this page" (on one page: often content). If you do not have that file, tell the owner, and do not act as if the examples were the whole list.`);
+  if (problems.some((p) => p.rule === 'use-spelling')) rule('Spelling: see the **Spelling** section near the end. Typo fixes change what visitors read, so list the real typos and ask the owner before fixing them; hand correct words back to the owner in the dictionary block it describes.');
   L.push('');
   L.push('## WCAG levels');
   L.push('');
@@ -155,7 +176,7 @@ export function toMarkdown(report: Report, opts: FixPlanOptions = {}): string {
   L.push('- **AAA**: extra. The W3C says AAA is not a requirement for whole sites, because some of it cannot be met for all content. Example: normal text needs 7:1 contrast, which often means changing brand colours.');
   L.push('- **Best practice**: good to do, not part of WCAG.');
   L.push('');
-  L.push(`**The owner's main target for this site is level ${target}.** Problems above it are listed as Low priority, but they are still in scope: many AAA and best-practice fixes cost nothing and visitors never see them (for example link purpose, page structure, labels), and every fix lowers the error count that demand letters point to. Fix those freely. Visible changes at any level wait for the owner's yes (instruction 4).`);
+  L.push(`**The owner's main target for this site is level ${target}.** Problems above it are listed as Low priority, but they are still in scope: many AAA and best-practice fixes cost nothing and visitors never see them (for example link purpose, page structure, labels), and they help real visitors. Fix those freely. Visible changes at any level wait for the owner's yes (see the two passes above).`);
   L.push('');
   L.push('## Summary');
   L.push('');

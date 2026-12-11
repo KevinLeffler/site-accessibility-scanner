@@ -166,7 +166,7 @@ export function levelGroup(p: { wcagLevel?: 'A' | 'AA' | 'AAA'; category: Catego
 export const LEVEL_GROUPS: { id: LevelGroup; title: string; blurb: string }[] = [
   { id: 'A', title: 'WCAG level A', blurb: 'The minimum. Without these, some people cannot use the site at all.' },
   { id: 'AA', title: 'WCAG level AA', blurb: 'The usual legal target. ADA demand letters and settlements point to this level.' },
-  { id: 'AAA', title: 'WCAG level AAA', blurb: 'Extra. Not legally expected for a whole site, but many fixes are free and every fix lowers the error count.' },
+  { id: 'AAA', title: 'WCAG level AAA', blurb: 'Extra. Not legally expected for a whole site, but many fixes are free and help real visitors.' },
   { id: 'bp', title: 'Accessibility best practices', blurb: 'Good habits that are not part of WCAG.' },
   { id: 'web', title: 'Other website problems', blurb: 'Links, search engines, speed, code, privacy and more. Not part of WCAG.' },
 ];
