@@ -42,7 +42,7 @@ try {
     window.__seen = [];
     const tick = () => {
       const scr = document.querySelector('.preview-screen.desktop');
-      if (scr) {
+      if (scr && scr.getBoundingClientRect().width > 0) {
         const r = scr.getBoundingClientRect();
         const vis = [...scr.querySelectorAll('iframe')].filter((f) => getComputedStyle(f).opacity !== '0');
         window.__seen.push({ box: [r.left, r.top, r.width, r.height].map(Math.round), widths: vis.map((f) => f.offsetWidth) });
