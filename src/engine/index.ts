@@ -95,7 +95,7 @@ export function selectorFor(el: Element): string {
 export function snippet(el: Element, max = 220): string {
   const clone = el.cloneNode(false) as Element;
   // Show the original attribute names for things we disarmed in the sandbox.
-  let open = clone.outerHTML.replace(/data-fs-(on\w+|http-equiv)=/g, '$1=').replace(/ type="text\/site-scan-disabled"/g, '');
+  let open = clone.outerHTML.replace(/data-fs-(on\w+|http-equiv)=/g, '$1=').replace(/ type="text\/site-?scan-disabled"| data-fs-sent=""/g, '');
   const close = `</${el.tagName.toLowerCase()}>`;
   if (open.endsWith(close)) open = open.slice(0, -close.length);
   const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
@@ -471,8 +471,27 @@ function customChecks(pageUrl: string, settings: ScanSettings, focusCheck = true
   const descText = desc?.getAttribute('content')?.trim() ?? '';
   if (!desc || !descText) add('seo-description-missing', [{ selector: 'head', html: '<head>...</head>', note: 'No <meta name="description"> found' }]);
   else if (descText.length < 50 || descText.length > 170) add('seo-description-length', [{ ...node(desc), note: `${descText.length} characters` }]);
-  const h1s = q('h1').filter(isVisible);
-  if (h1s.length > 1) add('seo-multiple-h1', nodes(h1s));
+  // Level-1 headings: hidden ones count too (a slide show has one per slide). An h1 under a
+  // smaller heading of the page itself (not the site's header or menus) is not the top one.
+  const h1s: Element[] = [];
+  const under = new Map<Element, Element>();
+  let smaller: Element | null = null;
+  for (const h of q('h1, h2, h3, h4, h5, h6')) {
+    if (h.closest('template')) continue;
+    if (h.tagName === 'H1') {
+      h1s.push(h);
+      if (smaller) under.set(h, smaller);
+    } else if (!smaller && isVisible(h) && !h.closest('header, nav, aside, footer, dialog, [role=banner], [role=navigation], [role=dialog]')) smaller = h;
+  }
+  const h1Note = (h: Element) => {
+    const parts: string[] = [];
+    if (!isVisible(h)) parts.push('Hidden on the page, but still a level-1 heading');
+    const s = under.get(h);
+    if (s) parts.push(`Comes after the smaller heading <${s.tagName.toLowerCase()}> "${(s.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 50)}"`);
+    return parts.join('. ') || undefined;
+  };
+  if (h1s.length > 1) add('seo-multiple-h1', nodes(h1s, h1Note));
+  else if (h1s.length === 1 && under.has(h1s[0]) && isVisible(h1s[0])) add('seo-multiple-h1', nodes(h1s, h1Note));
   if (!doc.querySelector('link[rel~="canonical" i]')) add('seo-canonical-missing', [{ selector: 'head', html: '<head>...</head>', note: 'No <link rel="canonical"> found' }]);
   add('seo-noindex', nodes(q('meta[name="robots" i], meta[name="googlebot" i]').filter((m) => /noindex/i.test(m.getAttribute('content') || ''))));
   if (!doc.querySelector('meta[property="og:title"], meta[property="og:image"]'))

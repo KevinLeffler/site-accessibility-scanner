@@ -17,6 +17,13 @@ export interface VendorMail {
   body: string;
 }
 
+/**
+ * Paths where a site platform serves its own files on the site's address: Shopify's
+ * storefront files (/cdn/shopifycloud/), WordPress itself (/wp-includes/, not the theme)
+ * and Cloudflare's (/cdn-cgi/). The site owner cannot edit them.
+ */
+export const PLATFORM_FILES = /^\/(?:cdn\/shopifycloud|wp-includes|cdn-cgi)\//i;
+
 /** Rules that are only ever about another company's part of the page. */
 export const VENDOR_RULES = new Set(['std-css-other-company', 'a11y-frame-not-checked']);
 
@@ -59,7 +66,11 @@ function cssMails(p: Problem, site: string): VendorMail[] {
     const m = CSS_NOTE.exec(el.node.note ?? '');
     if (!m) continue;
     let host: string;
-    try { host = new URL(m[1]).host; } catch { continue; }
+    try {
+      const u = new URL(m[1]);
+      // The platform's own files on the site's address: the platform is who to write to.
+      host = PLATFORM_FILES.test(u.pathname) ? `the site platform (${u.pathname.split('/').slice(0, 3).join('/')}/ on ${u.host})` : u.host;
+    } catch { continue; }
     const files = hosts.get(host) ?? hosts.set(host, new Map()).get(host)!;
     const list = files.get(m[1]) ?? files.set(m[1], []).get(m[1])!;
     list.push({ line: Number(m[2]), what: m[3].trim(), code: el.node.html.trim() });

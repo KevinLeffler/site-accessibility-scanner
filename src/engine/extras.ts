@@ -431,7 +431,9 @@ export function extraChecks(add: Add, nodes: Nodes, isVisible: (el: Element) => 
   }));
 
   // charset on inline scripts, or not utf-8 (scripts added while the page runs count too).
-  add('std-script-charset', nodes(q<HTMLScriptElement>('script[charset]').filter((s) => !s.hasAttribute('src') || s.getAttribute('charset')!.trim().toLowerCase() !== 'utf-8').slice(0, 10),
+  // In the app, the scripts of the page as the site sent it are marked (data-fs-sent) and checked in
+  // its source code instead, even if the page's own scripts later removed them.
+  add('std-script-charset', nodes(q<HTMLScriptElement>('script[charset]:not([data-fs-sent])').filter((s) => !s.hasAttribute('src') || s.getAttribute('charset')!.trim().toLowerCase() !== 'utf-8').slice(0, 10),
     (s) => (s.hasAttribute('src') ? `charset="${s.getAttribute('charset')}" (only "utf-8" is allowed)` : `Inline script with charset="${s.getAttribute('charset')}"`)));
 
   // Long bold / italic runs.

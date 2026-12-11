@@ -16,7 +16,7 @@ import { call, isDesktop, type FetchResult, type LinkStatusRow, type SavedSignIn
 import { BlockedError, loadEngineSource, KeyboardPlan, PhonePlan, ScriptsPlan, scanHtml } from './runner';
 import type { Sheet } from './source';
 import { inspectPdf, pdfProblems, type PdfFacts } from './pdf';
-import { frameMark } from '../shared/vendor';
+import { frameMark, PLATFORM_FILES } from '../shared/vendor';
 import { RULES } from '../engine/rules';
 import { SEVERITY_INFO } from '../shared/types';
 
@@ -695,7 +695,9 @@ export class Crawler {
       // The owner's own files often sit on a sister address (a parent site, a sub-site, a
       // "static." name), whatever "Include sub-sites" says: those are not another company's.
       const at = new URL(abs);
-      const own = !!this.siteOf(at) || relatedHosts(bareHost(at.hostname), this.siteHost);
+      // Files the site's platform serves from the site's own address (its checkout, policy
+      // and consent styles) are the platform's code too, not the owner's.
+      const own = (!!this.siteOf(at) || relatedHosts(bareHost(at.hostname), this.siteHost)) && !PLATFORM_FILES.test(at.pathname);
       const other = !/^https?:$/.test(at.protocol) ? null : !own;
       if (other === null || (other && (!this.settings.categories.includes('standards') || this.sheetsChecked.size >= MAX_SHEETS))) {
         this.rawCss.delete(abs);

@@ -111,6 +111,9 @@ function prepareHtml(html: string, pageUrl: string, settings: ScanSettings, id: 
     m.setAttribute('data-fs-http-equiv', m.getAttribute('http-equiv') || '');
     m.removeAttribute('http-equiv');
   });
+  // Scripts with a charset are checked in the source code the site sent (see htmlChecks);
+  // the in-page check then only looks at the ones added while the page runs.
+  doc.querySelectorAll('script[charset]').forEach((s) => s.setAttribute('data-fs-sent', ''));
   // Resolve relative addresses against the real page address.
   const existing = doc.querySelector('base[href]');
   let baseHref = pageUrl;

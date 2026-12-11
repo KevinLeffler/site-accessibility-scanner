@@ -18,9 +18,11 @@ function lineAt(text: string, i: number): number {
 /** Same length as the source, with comments and script/style contents blanked, so positions still match. */
 function blank(html: string): string {
   const keepLines = (s: string) => s.replace(/[^\n]/g, ' ');
-  return html
-    .replace(/<!--[\s\S]*?-->/g, keepLines)
-    .replace(/(<(script|style|textarea|template)\b[^>]*>)([\s\S]*?)(<\/\2\s*>)/gi, (_m, open, _t, body, close) => open + keepLines(body) + close);
+  // One pass, left to right: a "<!--" inside a script is not a comment, and a "<script"
+  // inside a comment is not a script. (Two passes let a "<!--" in a script's text blank
+  // out the page up to the next "-->", tags and all.)
+  return html.replace(/<!--[\s\S]*?(?:-->|$)|(<(script|style|textarea|template)\b[^>]*>)([\s\S]*?)(<\/\2\s*>|$)/gi, (m, open, _t, body, close) =>
+    open === undefined ? keepLines(m) : open + keepLines(body) + close);
 }
 
 function attrs(tag: string): Record<string, string> {
@@ -31,6 +33,11 @@ function attrs(tag: string): Record<string, string> {
     if (!(name in out)) out[name] = m[2] ?? m[3] ?? m[4] ?? '';
   }
   return out;
+}
+
+/** An attribute value as the browser reads it (the common character references). */
+function decode(v: string): string {
+  return v.replace(/&(quot|apos|#39|#34|lt|gt|amp);/g, (m, k) => ({ quot: '"', apos: "'", '#39': "'", '#34': '"', lt: '<', gt: '>', amp: '&' })[k as string] ?? m);
 }
 
 function shortTag(tag: string): string {
@@ -82,6 +89,12 @@ export function htmlChecks(html: string): Issue[] {
     const line = lineAt(html, at);
     const a = () => attrs(tag.slice(name.length + 1, -1));
     const real = html.slice(at, at + tag.length);
+    // CSS in a style="..." attribute: the same rules as in a style sheet.
+    if (/\sstyle\s*=/i.test(tag)) {
+      const css = decode(a().style ?? '');
+      if (css.trim() && !/\{\{|\{%|<%/.test(css))
+        for (const [rule, n] of decls(css, 0, css.length, css, { where: 'this page', lineOffset: line - 1, inHtml: true, attrOf: name }, 6)) push(rule, n);
+    }
     switch (name) {
       case 'link': {
         const x = a();
@@ -97,6 +110,9 @@ export function htmlChecks(html: string): Issue[] {
       }
       case 'script': {
         const x = a();
+        // charset only on a script that loads a file, and then only "utf-8".
+        if ('charset' in x && (!('src' in x) || x.charset.trim().toLowerCase() !== 'utf-8'))
+          push('std-script-charset', { selector: 'script[charset]', html: shortTag(real), note: 'src' in x ? `Line ${line}: charset="${x.charset}" (only "utf-8" is allowed)` : `Line ${line}: inline script with charset="${x.charset}"` });
         if ('type' in x) {
           const t = x.type.trim();
           if (t && !/^(module|importmap|speculationrules)$/i.test(t) && !MIME.test(t))
@@ -216,6 +232,8 @@ interface CssOpts {
   where: string;
   lineOffset: number;
   inHtml: boolean;
+  /** CSS in the style attribute of this element (not in a style block or file). */
+  attrOf?: string;
 }
 
 /** Walks a style sheet and yields [rule id, finding] pairs. */
@@ -236,9 +254,9 @@ function* cssFindings(css: string, o: CssOpts): Generator<[string, IssueNode]> {
 
 function node(css: string, i: number, o: CssOpts, note: string, code?: string): IssueNode {
   const line = lineAt(css, i) + o.lineOffset;
-  const where = o.inHtml ? `Line ${line} of this page` : `${o.where}, line ${line}`;
+  const where = o.attrOf ? `Line ${line} of this page, in a style attribute` : o.inHtml ? `Line ${line} of this page` : `${o.where}, line ${line}`;
   const snip = (code ?? css.slice(i, i + 120).split('\n')[0]).trim().slice(0, 160);
-  return { selector: o.inHtml ? 'style' : `link[href*="${shortName(o.where)}"]`, html: snip, note: `${where}: ${note}` };
+  return { selector: o.attrOf ? `${o.attrOf}[style]` : o.inHtml ? 'style' : `link[href*="${shortName(o.where)}"]`, html: snip, note: `${where}: ${note}` };
 }
 
 function shortName(href: string): string {
@@ -263,6 +281,9 @@ function closeOf(t: string, open: number, end: number): number {
   }
   return -1;
 }
+
+/** Prefixed properties whose standard form most browsers do not take yet. */
+const PREFIX_STILL_NEEDED = new Set(['box-orient', 'line-clamp', 'text-size-adjust', 'box-decoration-break', 'text-stroke', 'text-fill-color']);
 
 const NESTED_AT = /^@(media|supports|layer|container|document|-moz-document|scope|starting-style)\b/i;
 const SKIP_AT = /^@(font-face|page|keyframes|-webkit-keyframes|-moz-keyframes|counter-style|property|font-feature-values|font-palette-values|view-transition|position-try)\b/i;
@@ -295,6 +316,13 @@ function* block(t: string, from: number, to: number, css: string, o: CssOpts, de
       break;
     }
     if (prelude.startsWith('@')) {
+      // A browser-prefixed at-rule (@-webkit-keyframes): listed, and whether the standard one is in the file too.
+      const pre = /^@-(webkit|moz|ms|o)-([a-z-]+)\s*([^\s{]*)/i.exec(prelude);
+      if (pre) {
+        const name = pre[3].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const both = new RegExp(`@${pre[2]}\\s+${name}\\s*\\{`, 'i').test(t);
+        yield ['std-css-vendor-prefix', node(css, i, o, both ? `@-${pre[1]}-${pre[2]}${pre[3] ? ' ' + pre[3] : ''}: the standard @${pre[2]} is in the file too, so this one is only for old browsers` : `@-${pre[1]}-${pre[2]} has no standard @${pre[2]}${pre[3] ? ' ' + pre[3] : ''} next to it`, prelude.slice(0, 120) + ' {')];
+      }
       if (NESTED_AT.test(prelude) && depth < 6) yield* block(t, brace + 1, close, css, o, depth + 1);
       else if (!SKIP_AT.test(prelude) && !/^@/.test(prelude)) yield* decls(t, brace + 1, close, css, o, depth);
     } else {
@@ -365,9 +393,16 @@ function* decls(t: string, from: number, to: number, css: string, o: CssOpts, de
     }
     const prefixed = /^-[a-z]+-/.exec(prop);
     if (prefixed) {
+      // Every prefixed line is listed, and whether the standard one is next to it.
       const std = prop.slice(prefixed[0].length);
-      if (known(std) && !seen.has(std) && !(std === 'box-orient' || std === 'line-clamp' || std === 'text-size-adjust' || std === 'appearance'))
-        yield ['std-css-vendor-prefix', node(css, pos, o, `${prop} has no standard ${std} next to it`, code)];
+      const note = seen.has(std)
+        ? `${prop}: the standard ${std} is next to it, so this line is only for old browsers`
+        : PREFIX_STILL_NEEDED.has(std)
+          ? `${prop}: most browsers still need the prefix for this one`
+          : known(std)
+            ? `${prop} has no standard ${std} next to it`
+            : `${prop} only works in some browsers and has no standard form`;
+      yield ['std-css-vendor-prefix', node(css, pos, o, note, code)];
       continue;
     }
     if (!known(prop)) {
@@ -381,6 +416,11 @@ function* decls(t: string, from: number, to: number, css: string, o: CssOpts, de
       continue;
     }
     if (/var\(|env\(|attr\(|expression\(|-(webkit|moz|ms|o)-|\\9|progid:/i.test(value)) continue;
-    if (!supports(prop, value)) yield ['std-css-invalid-value', node(css, pos, o, `"${value.slice(0, 80)}" is not a valid value for ${prop}`, code)];
+    if (supports(prop, value)) continue;
+    // inherit, initial, unset, revert: only allowed alone, never next to other values.
+    const wide = /(^|\s)(inherit|initial|unset|revert|revert-layer)(\s|$)/i.exec(value);
+    if (wide && value.trim().toLowerCase() !== wide[2].toLowerCase())
+      yield ['std-css-invalid-value', node(css, pos, o, `"${value.slice(0, 80)}" for ${prop} mixes ${wide[2]} with other values. ${wide[2]} must stand alone, so the browser drops the whole line`, code)];
+    else yield ['std-css-invalid-value', node(css, pos, o, `"${value.slice(0, 80)}" is not a valid value for ${prop}`, code)];
   }
 }

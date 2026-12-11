@@ -195,9 +195,9 @@ export const RULES: Record<string, RuleMeta> = {
   },
   'seo-multiple-h1': {
     category: 'search', severity: 'minor',
-    title: 'More than one top-level heading (h1)',
-    why: 'One h1 tells search engines and screen-reader users what the page is about.',
-    fix: 'Keep one <h1> for the page topic. Change the others to <h2> or lower.',
+    title: 'More than one top-level heading (h1), or the h1 is not at the top',
+    why: 'One h1, before the other headings, tells search engines and screen-reader users what the page is about. Hidden h1s count too (a slide show often has one per slide), and so does an h1 under a smaller heading.',
+    fix: 'Keep one <h1> for the page topic, above the other headings. Change the others to <h2> or lower. A logo is not a heading on every page.',
   },
   'seo-canonical-missing': {
     category: 'search', severity: 'minor',
@@ -576,8 +576,8 @@ export const RULES: Record<string, RuleMeta> = {
   },
   'std-style-in-body': {
     category: 'standards', severity: 'minor',
-    title: '<style> block inside the page body',
-    why: 'HTML allows <style> only in the <head>. In the body it can make the page flash or change look while loading, and it is not valid HTML.',
+    title: '<style> block inside the page body (an HTML error)',
+    why: 'HTML allows <style> only in the <head>. In the body it is not valid HTML, so HTML validators report it as an error. It can also make the page flash or change look while loading.',
     fix: 'Move the styles into the <head> or into the site\'s style sheet. Widgets and plugins often add these; check their settings.',
     standards: ['HTML standard'],
   },
@@ -627,9 +627,9 @@ export const RULES: Record<string, RuleMeta> = {
   },
   'std-css-vendor-prefix': {
     category: 'standards', severity: 'minor', kind: 'review',
-    title: 'Browser-prefixed style with no standard version',
-    why: 'Styles that start with -webkit-, -moz- or -ms- were for old browsers. Without the standard property next to them, newer browsers may skip the style.',
-    fix: 'Add the standard property after the prefixed one (e.g. justify-content after -webkit-justify-content), or remove the prefixed one if it is no longer needed.',
+    title: 'Browser-prefixed styles (-webkit-, -moz-, -ms-)',
+    why: 'Styles and @rules that start with -webkit-, -moz- or -ms- were made for old browsers. Each one is listed, and says whether the standard version is next to it. Without the standard version, newer browsers may skip the style. With it, the prefixed line is only for old browsers and can often go.',
+    fix: 'Where the standard version is missing, add it after the prefixed one (e.g. user-select after -webkit-user-select). Where it is there, remove the prefixed line once you no longer need the old browsers.',
     standards: ['CSS standard'],
   },
   'std-css-other-company': {
