@@ -10,6 +10,7 @@ import type { IssueNode, LinkInfo, PageResult, Report, ScanSettings, Severity } 
 import { pageLimit } from '../shared/types';
 import type { Issue } from '../shared/types';
 import { finalizeReport, makeReport, nodeKey, noteDownloadTime, ruleIssue } from '../shared/report';
+import { PageClock, SteadyEta, timeLeft } from './eta';
 import { cookieIssues } from './cookies';
 import { NodeInterner, packReport, unpackReport, type PackedReport } from '../shared/pack';
 import { call, isDesktop, type FetchResult, type LinkStatusRow, type SavedSignIn } from '../desktop';
@@ -521,15 +522,20 @@ export class Crawler {
     const pagesFound = Math.min(this.seen.size, pageLimit(this.settings));
     const linksFound = pagesFound + this.linkSeen.size;
     const linksDone = Math.min(this.linksDone, linksFound);
-    const elapsedMs = this.elapsedBefore + (this.runStarted && !this.paused ? Date.now() - this.runStarted : 0);
-    const rate = linksDone > 5 ? elapsedMs / linksDone : null;
+    const elapsedMs = this.activeMs();
+    // Pages and links apart: pages left x recent time per page, links left x the gap between requests.
+    // Addresses that turn out not to be pages (a redirect, a 404) count as found but never as
+    // done, so what is left is read from the lines of work themselves.
+    const pagesLeft = this.pagesFinished ? 0 : Math.min(Math.max(0, pageLimit(this.settings) - pagesDone), this.queue.length + this.later.length + 1);
+    const linksLeft = this.linkQueue.length + this.imageQueue.length;
+    const remainingMs = this.eta.next(timeLeft({ pagesLeft, msPerPage: this.pageClock.msPerPage, linksLeft, gapMs: this.gapMs ?? 1000 / this.speed }), elapsedMs);
     return {
       pagesDone,
       pagesFound,
       linksDone,
       linksFound,
       elapsedMs,
-      remainingMs: rate ? Math.max(0, (linksFound - linksDone) * rate) : null,
+      remainingMs,
       status: this.status,
       current: this.current,
       paused: this.paused,
@@ -549,6 +555,16 @@ export class Crawler {
       level: (this.settings.standard === 'wcag3' ? 'WCAG 3 draft, aiming for ' : 'WCAG 2.2 ') + (this.settings.wcagLevel || 'AA'),
     };
   }
+
+  /** Time the scan has run, without pauses. */
+  private activeMs(): number {
+    return this.elapsedBefore + (this.runStarted && !this.paused ? Date.now() - this.runStarted : 0);
+  }
+  /** Recent time per page, and the time to go as shown (see eta.ts). */
+  private pageClock = new PageClock();
+  private eta = new SteadyEta();
+  /** The gap between requests right now (desktop: from the downloader, which slows down when a site pushes back). */
+  private gapMs: number | null = null;
 
   private notePage(page: PageResult) {
     if (!page.error) {
@@ -1394,7 +1410,7 @@ export class Crawler {
     let ticks = 0;
     const tick = setInterval(() => {
       if (isDesktop && ++ticks % 5 === 0)
-        void call<[number, number]>('speed_status').then(([now, chosen]) => { this.slowed = now > chosen * 1.5; }, () => {});
+        void call<[number, number]>('speed_status').then(([now, chosen]) => { this.slowed = now > chosen * 1.5; this.gapMs = now; }, () => {});
       this.emit();
     }, 1000);
     try {
@@ -1571,6 +1587,7 @@ export class Crawler {
         page.links = [];
         this.report.pages.push(page);
         this.notePage(page);
+        this.pageClock.done(this.activeMs());
         this.linksDone++;
         this.status = 'Downloading ' + (this.queue[0]?.url ?? '...');
         this.emit();
