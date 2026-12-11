@@ -13,7 +13,7 @@ import { onSiteWords, withoutSiteWords } from '../scan/sitewords';
 
 type Tab = 'problems' | 'review' | 'pages' | 'links';
 
-function fileBase(report: Report) {
+export function fileBase(report: Report) {
   return 'site-scan-' + siteName(report).replace(/[^a-z0-9.-]+/gi, '-').replace(/^-|-$/g, '') + '-' + report.createdAt.slice(0, 10);
 }
 
@@ -282,7 +282,7 @@ function DownloadMenu({ report }: { report: Report }) {
       {open && (
         <div className="panel" style={{ position: 'absolute', right: 0, top: '110%', zIndex: 10, padding: 8, minWidth: 250, display: 'grid', gap: 4, boxShadow: 'var(--shadow)' }} onMouseLeave={() => setOpen(false)}>
           <button className="btn btn-ghost" style={{ justifyContent: 'flex-start' }} type="button" onClick={() => { void saveFile('ACCESSIBILITY-FIXES.md', toMarkdown(report), 'text/markdown'); setOpen(false); }}>Fix plan for AI (.md)</button>
-          <button className="btn btn-ghost" style={{ justifyContent: 'flex-start' }} type="button" onClick={() => { void saveFile(base + '.json', reportFileText(report), 'application/json'); setOpen(false); }}>Report file to open later (.json)</button>
+          <button className="btn btn-ghost" style={{ justifyContent: 'flex-start' }} type="button" onClick={() => { void saveFile(base + '.json', reportFileText(report), 'application/json'); setOpen(false); }}>Report file to send or keep (.json)</button>
           <button className="btn btn-ghost" style={{ justifyContent: 'flex-start' }} type="button" onClick={() => { void saveFile(base + '.csv', toCsv(report), 'text/csv'); setOpen(false); }}>Spreadsheet (.csv)</button>
           <button className="btn btn-ghost" style={{ justifyContent: 'flex-start' }} type="button" onClick={() => { setOpen(false); setTimeout(() => window.print(), 50); }}>Print or save as PDF</button>
         </div>

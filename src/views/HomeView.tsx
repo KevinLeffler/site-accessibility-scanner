@@ -111,7 +111,7 @@ export function OpenReport() {
   };
   return (
     <div className="stack">
-      <p className="muted">Open a report file (.json) you saved earlier, from a scheduled scan, or from a colleague.</p>
+      <p className="muted">Open a report file (.json) that someone sent you, that you saved earlier, or from a scheduled scan. It is added to your saved reports.</p>
       {isDesktop ? (
         <button type="button" className="btn btn-big" style={{ width: 'fit-content' }} onClick={() => call<string | null>('open_text_file').then(use).catch((e) => setErr(String(e)))}>
           <Icon name="file" /> Choose report file

@@ -72,7 +72,7 @@ export function GuideView() {
         <li>Every scan is saved automatically under <a href="#/reports">Reports</a>.</li>
         <li>Reports are small. A problem that repeats on every page (like a logo without alt text in the header) is stored once with a list of pages, and the file is compressed. A 5,000-page scan is usually a few megabytes and opens in seconds.</li>
         <li>They still hold everything an agent needs: every distinct element, its selector and HTML, the pages it is on, the rule, the standard and how to fix it.</li>
-        <li>On a report, <b>Download</b>, then <b>Report file to open later</b>, saves a copy you can keep or send to someone, who opens it with <b>Open a saved report</b>.</li>
+        <li>On a report, <b>Download</b>, then <b>Report file to send or keep</b>, saves a copy you can keep or send to someone. The same button is on each line under <a href="#/reports">Reports</a>. The other person opens it in their own copy of this app with <b>Open a report file</b>, at the top of Reports.</li>
         <li>When you scan the same site again, the report shows what changed since last time.</li>
         <li>Problems are grouped by WCAG level (A, AA, AAA), then accessibility best practices, then other website problems. Inside each group the highest priority comes first. Level says how strict a rule is; priority says how much it hurts visitors, so an AAA problem can still be High.</li>
         <li>Spelling: names and trade words that are spelled right can be added in <a href="#/options">Scan options</a>, under <b>Spelling: words that are right</b>. Each website has its own list.</li>
