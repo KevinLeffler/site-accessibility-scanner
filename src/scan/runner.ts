@@ -409,7 +409,10 @@ function scanInFrame(
   // other sizes first. It stays see-through until it is at the phone width.
   const startsWide = part === 'sizes' && phoneDeep;
   setWidth(startsWide ? DESKTOP.width : PHONE.width);
-  if (!startsWide) frame.addEventListener('load', show, { once: true });
+  // The wide screen is shown once its checks are done. While it is checked the page is changed
+  // for a moment (hidden menus and pop-ups are shown, folded sections opened), and a visitor on
+  // a wide screen never sees it like that: the phone menu would flash up on every page.
+  if (part === 'sizes' && !startsWide) frame.addEventListener('load', show, { once: true });
   frame.srcdoc = prepareHtml(html, pageUrl, settings, id, inlineCss, keyboard, phoneDeep, part);
   return new Promise<PageResult>((resolve) => {
     const started = Date.now();
@@ -418,6 +421,8 @@ function scanInFrame(
       if (document.activeElement === frame) hadFocus?.focus?.({ preventScroll: true });
       clearTimeout(timer);
       window.removeEventListener('message', onMsg);
+      // A page that is almost empty without its scripts is looked at again with them on: show that look instead.
+      if (part === 'main' && !r.error && !(r.needsScripts && !settings.runScripts)) show();
       // Keep it on screen until the next page draws (or for 15 seconds at most).
       frame.classList.add('old');
       setTimeout(() => frame.remove(), 15000);
