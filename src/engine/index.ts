@@ -744,10 +744,25 @@ function loadEveryPicture() {
 /** Longest wait at the end of a page's checks for pictures still on their way. */
 export const PICTURE_WAIT_MS = 1500;
 
-/** Waits (PICTURE_WAIT_MS at most) while pictures the links list has not seen load yet are still loading. */
+/** A wait for pictures stops early when none has arrived for this long (a stuck or very slow file). */
+const PICTURE_STALL_MS = 500;
+
+/**
+ * Waits (PICTURE_WAIT_MS at most) while pictures the links list has not seen load yet are still
+ * loading. Each one that arrives in time is one link check less, which at the gentle speed is
+ * a second of the scan saved.
+ */
 async function waitForPictures() {
-  const end = performance.now() + PICTURE_WAIT_MS;
-  while (performance.now() < end && slowPictures.some(([el, link]) => !link.loaded && !el.complete)) await new Promise((r) => setTimeout(r, 50));
+  const start = performance.now();
+  const loading = () => slowPictures.filter(([el, link]) => !link.loaded && !el.complete).length;
+  let left = loading();
+  let moved = start;
+  while (left && performance.now() - start < PICTURE_WAIT_MS && performance.now() - moved < PICTURE_STALL_MS) {
+    await new Promise((r) => setTimeout(r, 50));
+    const now = loading();
+    if (now < left) moved = performance.now();
+    left = now;
+  }
 }
 
 /** Pictures still loading when the links were read often have arrived by the end of the checks. */
