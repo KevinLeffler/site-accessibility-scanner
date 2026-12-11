@@ -19,6 +19,19 @@ interface Entry {
 /** Newest first. */
 export const WHATS_NEW: Entry[] = [
   {
+    version: '0.6.2',
+    items: [
+      {
+        title: 'No more "Resume" for ever',
+        text: 'When a site refused 5 pages in a row, Resume asked for the same 5 pages again, so the scan could never get past them. Now Resume asks once more, then moves on. A new button, Carry on without them, stops the questions.',
+        important: true,
+      },
+      { title: 'A shop at its own address no longer stops the scan', text: 'Some sites have a part at another address (shop.your-site.com), often run by another company with its own bot check. The scan now tries it at the start. If it refuses, a box tells you, its pages are set aside, and the scan carries on. Pass the check in the box and those pages are scanned too.' },
+      { title: 'A real PDF report', text: 'Download, then PDF report, now makes a clean document: the score, a bar for each area, what to fix first, and every problem with why it matters and how to fix it. No more buttons and menus on paper.' },
+      { title: 'Send a report to someone', text: 'On Saved reports, press Save file on a report and send that file. The other person opens it with Open a report file, in their own copy of this app.' },
+    ],
+  },
+  {
     version: '0.6.1',
     items: [
       {
