@@ -270,6 +270,11 @@ function PreviewStage({ mini }: { mini: boolean }) {
         <div className="preview-screen desktop" style={{ left: fit.left, top, width: dw, height: fit.h, ['--fit' as string]: dw / DESKTOP.width }} />
         {full && <div className="preview-cap" style={{ left: fit.left + dw + GAP, width: pw }}><i /><b>Phone</b> {PHONE.width} wide</div>}
         <div className="preview-screen phone" style={{ left: fit.left + dw + GAP, top, width: pw, height: fit.h, ['--fit' as string]: pw / PHONE.width }} />
+        {/* A second page checked at the same time: laid out at the same real sizes, never shown. */}
+        <div className="preview-spare" data-lane="1">
+          <div className="preview-screen desktop" style={{ left: fit.left, top, width: dw, height: fit.h, ['--fit' as string]: dw / DESKTOP.width }} />
+          <div className="preview-screen phone" style={{ left: fit.left + dw + GAP, top, width: pw, height: fit.h, ['--fit' as string]: pw / PHONE.width }} />
+        </div>
       </div>
       {full && sizes && (
         <ul className="size-cards" style={{ top: top + fit.h + GAP_Y }} aria-label="Screen sizes checked">

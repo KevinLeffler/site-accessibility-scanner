@@ -439,6 +439,8 @@ export class Crawler {
   private signOutLinks: string[] = [];
   /** Pages being downloaded right now. */
   private inflight = new Map<string, { item: { url: string; depth: number }; got: Promise<{ item: { url: string; depth: number }; res: FetchResult }> }>();
+  /** Pages being checked right now (two at once when the speed allows), with the place each one is checked in. */
+  private checking = new Map<string, { item: { url: string; depth: number }; lane: number }>();
   /** Waiting for the person to sign in again. */
   private needsSignIn = false;
   private needsPerson = false;
@@ -1407,6 +1409,18 @@ export class Crawler {
         this.queue.unshift(it);
       }
     };
+    // Pages being checked right now. At speed 3 and faster the check of a page (about two
+    // seconds) holds the scan up more than the speed limit does, so two pages are checked at
+    // once. The speed limit still paces every request to the site. The first page goes alone,
+    // and so does a signed-in scan (it asks "am I still signed in?" between pages).
+    const checks = new Set<Promise<void>>();
+    const lanes = () => (this.speed >= 3 && this.report.pages.length > 0 && !this.signIn && !this.careful ? 2 : 1);
+    const freeLane = () => {
+      const used = new Set([...this.checking.values()].map((c) => c.lane));
+      let lane = 0;
+      while (used.has(lane)) lane++;
+      return lane;
+    };
     let ticks = 0;
     const tick = setInterval(() => {
       if (isDesktop && ++ticks % 5 === 0)
@@ -1421,6 +1435,11 @@ export class Crawler {
       const more = async () => {
         if (this.stopped) return false;
         if (this.queue.length || inflight.size || this.later.length) return true;
+        // A page still being checked may add more pages.
+        if (checks.size) {
+          await Promise.race(checks);
+          return true;
+        }
         // The sitemap may still add pages: wait for it before calling the scan done.
         if (this.sitemapJob) {
           await this.sitemapJob;
@@ -1442,13 +1461,18 @@ export class Crawler {
         }
         // The first page goes alone: where it ends up decides which site this is.
         const ahead = firstDone && !this.careful ? prefetch : 1;
-        while (inflight.size < ahead && this.queue.length && this.report.pages.length + inflight.size < pageLimit(this.settings)) {
+        while (inflight.size < ahead && this.queue.length && this.report.pages.length + checks.size + inflight.size < pageLimit(this.settings)) {
           const item = this.queue.shift()!;
           if (this.done.has(item.url)) continue; // reached earlier through another address
           if (this.unsafe(item.url)) continue; // signed in: never open an address that does something
           inflight.set(item.url, { item, got: this.fetchPage(item.url).then((res) => ({ item, res })) });
         }
         if (!inflight.size) {
+          // A page still being checked may add pages, or free a place under the page limit.
+          if (checks.size) {
+            await Promise.race(checks);
+            continue;
+          }
           if (this.queue.length || this.later.length) break; // the page limit is reached
           continue; // nothing left that may be opened
         }
@@ -1526,7 +1550,7 @@ export class Crawler {
         firstDone = true;
         if (!res.html || res.status >= 400) {
           this.linksDone++;
-          if (this.report.pages.length === 0 && !this.queue.length && !inflight.size) {
+          if (this.report.pages.length === 0 && !this.queue.length && !inflight.size && !checks.size) {
             if (!isDesktop && res.error === 'blocked') throw new BlockedError(item.url);
             this.report.pages.push({
               url: item.url, title: '', scannedAt: new Date().toISOString(), status: res.status,
@@ -1574,25 +1598,46 @@ export class Crawler {
         // Desktop: fetch the page's style sheets once each (they count toward the speed limit)
         // and put them in the page, so the checker can read every style rule.
         if (isDesktop) await this.loadCss(res.html, finalUrl);
-        const page = await scanHtml(res.html, finalUrl, this.settings, host, isDesktop ? (href) => this.css.get(href) ?? null : undefined, await this.newSheets(res.html, finalUrl), (this.kb ??= new KeyboardPlan(this.settings, this.report.pages)), this.phonePlan, (this.scriptsPlan ??= new ScriptsPlan(this.settings, this.report.pages)));
-        page.status = res.status;
-        page.stats.bytes = res.bytes;
-        noteDownloadTime(page, res.ms, this.settings.categories);
-        if (res.cookies?.length && this.settings.categories.includes('privacy')) page.issues.push(...cookieIssues(res.cookies, finalUrl, this.cookiesSeen));
-        // A tool of another company must never be able to end the scan of the site.
-        await this.addFrameFindings(page).catch(() => {});
-        this.interner.intern(page);
-        this.handleLinks(finalUrl, item.depth, page.links);
-        this.collectPdfs(finalUrl, page.links);
-        page.links = [];
-        this.report.pages.push(page);
-        this.notePage(page);
-        this.pageClock.done(this.activeMs());
-        this.linksDone++;
-        this.status = 'Downloading ' + (this.queue[0]?.url ?? '...');
-        this.emit();
-        if (Date.now() - this.lastCheckpoint > CHECKPOINT_EVERY_MS) await this.checkpoint();
+        const sheets = await this.newSheets(res.html, finalUrl);
+        // The first place shows on the screen; a page checked next to it is laid out the same,
+        // in a holder the person does not see (see .preview-spare).
+        const lane = freeLane();
+        const where = lane === 0 ? host : host.querySelector<HTMLElement>(`.preview-spare[data-lane="${lane}"]`) ?? host;
+        this.checking.set(item.url, { item, lane });
+        // scanHtml decides at once (before it waits for anything) which pages get the keyboard
+        // test and the other screen sizes, so those plans count pages in the order they start.
+        const job = scanHtml(res.html, finalUrl, this.settings, where, isDesktop ? (href) => this.css.get(href) ?? null : undefined, sheets, (this.kb ??= new KeyboardPlan(this.settings, this.report.pages)), this.phonePlan, (this.scriptsPlan ??= new ScriptsPlan(this.settings, this.report.pages)))
+          .then(async (page) => {
+            page.status = res.status;
+            page.stats.bytes = res.bytes;
+            noteDownloadTime(page, res.ms, this.settings.categories);
+            if (res.cookies?.length && this.settings.categories.includes('privacy')) page.issues.push(...cookieIssues(res.cookies, finalUrl, this.cookiesSeen));
+            // A tool of another company must never be able to end the scan of the site.
+            await this.addFrameFindings(page).catch(() => {});
+            this.interner.intern(page);
+            this.handleLinks(finalUrl, item.depth, page.links);
+            this.collectPdfs(finalUrl, page.links);
+            page.links = [];
+            this.report.pages.push(page);
+            this.checking.delete(item.url);
+            this.notePage(page);
+            this.pageClock.done(this.activeMs());
+            this.linksDone++;
+            this.status = 'Downloading ' + (this.queue[0]?.url ?? '...');
+            this.emit();
+            if (Date.now() - this.lastCheckpoint > CHECKPOINT_EVERY_MS) await this.checkpoint();
+          })
+          .finally(() => {
+            this.checking.delete(item.url);
+            checks.delete(job);
+          });
+        checks.add(job);
+        job.catch(() => {}); // a failed check is reported where the scan waits for it, not as a stray error
+        // One at a time: wait for this page. Two at a time: wait only when both places are taken.
+        while (checks.size >= lanes()) await Promise.race(checks);
       }
+      // Pages still being checked when the loop ends (stopped, or the page limit) are finished.
+      await Promise.all(checks);
       // The page limit ended the scan before its last look at the sign-in: say so if it is gone.
       if (!this.stopped && this.signIn?.proven && this.sinceProof && !(await this.signInWorks()))
         await this.dropSignIn('The site ended the sign-in near the end of the scan. Some of the last pages only members see may be missing.');
@@ -1694,8 +1739,9 @@ export class Crawler {
       scope: this.scope,
       settings: this.settings,
       report: packReport(this.report),
-      // Pages on their way, and members' pages that gave nothing while signed out, are asked for again.
-      queue: [...[...this.inflight.values()].map((x) => x.item), ...(this.signIn?.proven ? this.dropped : []), ...this.queue],
+      // Pages being checked or on their way, and members' pages that gave nothing while signed
+      // out, are asked for again.
+      queue: [...[...this.checking.values()].map((x) => x.item), ...[...this.inflight.values()].map((x) => x.item), ...(this.signIn?.proven ? this.dropped : []), ...this.queue],
       seen: [...this.seen],
       linkQueue: [...this.linkQueue, ...this.imageQueue],
       linkSeen: [...this.linkSeen],

@@ -86,7 +86,7 @@ async function scanDesktop(address, settings, timeout) {
  * Runs one scan in a fresh browser profile and returns the saved report (unpacked)
  * plus what the report screen says. `settings` are merged over the app's defaults.
  */
-export async function scan(appPort, address, settings = {}, { timeout = 180000, after } = {}) {
+export async function scan(appPort, address, settings = {}, { timeout = 180000, after, during } = {}) {
   // SITESCAN_CDP=http://127.0.0.1:9333 drives a running test copy of the desktop app instead.
   if (process.env.SITESCAN_CDP) return scanDesktop(address, settings, timeout);
   browser ??= await chromium.launch();
@@ -103,8 +103,11 @@ export async function scan(appPort, address, settings = {}, { timeout = 180000, 
     await page.waitForSelector('.home-hero', { timeout: 20000 });
     await page.fill('#address', address);
     await page.click('.toolbar button:has-text("Start check")');
+    // `during(page)` may watch the scan screen while the scan runs (browser runs only); it should end when the report shows.
+    const watching = during ? during(page) : null;
     await page.waitForFunction(() => location.hash.startsWith('#/report/'), null, { timeout });
     await page.waitForSelector('.report-head', { timeout: 20000 });
+    const seen = watching ? await watching : undefined;
     const out = await page.evaluate(() => {
       const id = location.hash.split('/')[2];
       const p = JSON.parse(localStorage.getItem('sitescan.report.' + id));
@@ -112,7 +115,7 @@ export async function scan(appPort, address, settings = {}, { timeout = 180000, 
       return { report: { ...p, pages }, screen: (document.querySelector('main') ?? document.body).innerText.replace(/\s+/g, ' ') };
     });
     // `after(page)` may look at the report screen while it is still open (browser runs only).
-    return { ...out, errors, extra: after ? await after(page) : undefined };
+    return { ...out, errors, extra: after ? await after(page) : undefined, seen };
   } finally {
     await ctx.close();
   }

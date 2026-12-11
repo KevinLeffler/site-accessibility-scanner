@@ -108,6 +108,8 @@ try {
 }
 
 await browser?.close().catch(() => {});
+// A fast scan can be over before the watcher has had a good look: give it a few more seconds.
+await sleep(4000);
 app.kill(); // only the copy this check started
 const seen = (await watched).trim().split(/\r?\n/).filter((l) => l.startsWith('LOOK '));
 want(seen.length > 20 && !seen.some((l) => l.includes('front=True')), `no window of the app or its browser parts was ever in front (${seen.length} looks)`, [...new Set(seen.filter((l) => l.includes('front=True')).map((l) => l.split(' onscreen=')[0]))]);

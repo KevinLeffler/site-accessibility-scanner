@@ -426,7 +426,11 @@ function scanInFrame(
     const started = Date.now();
     const hadFocus = document.activeElement as HTMLElement | null;
     const done = (r: PageResult) => {
-      if (document.activeElement === frame) hadFocus?.focus?.({ preventScroll: true });
+      // Focus goes back to the app; never into the frame of another page being checked.
+      if (document.activeElement === frame) {
+        if (hadFocus && !hadFocus.classList?.contains('scan-frame')) hadFocus.focus?.({ preventScroll: true });
+        else frame.blur();
+      }
       clearTimeout(timer);
       window.removeEventListener('message', onMsg);
       // A page that is almost empty without its scripts is looked at again with them on: show that look instead.
