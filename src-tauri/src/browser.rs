@@ -45,8 +45,13 @@ const CHECK_PAGE: &str = r"/challenge-platform|cf-chl|_cf_chl_opt|cf-turnstile|c
 
 /// The site the window stands at, and the window's name.
 pub struct Site {
+    /// The address that was asked for (it may send visitors on to `origin`).
+    asked: String,
     origin: String,
+    /// The window's name. Empty = no window could be opened for this address.
     label: String,
+    /// The window is on the screen for a person to pass a check in.
+    shown: std::sync::atomic::AtomicBool,
     /// No page was downloaded through the window yet.
     first: std::sync::atomic::AtomicBool,
 }
@@ -95,16 +100,48 @@ fn origin_of(url: &str) -> Option<String> {
     matches!(u.scheme(), "http" | "https").then(|| u.origin().ascii_serialization())
 }
 
-/// Sets the site whose pages the browser engine downloads (`None` = close the window).
+/// A site may have pages at a few addresses (www.example.com and shop.example.com). Each one
+/// gets its own window, up to this many.
+const MAX_SITES: usize = 4;
+
+/// Sets the site whose pages the browser engine downloads (`None` = close the windows).
 /// Answers with the site the window stands at: the one asked for, or the one its address
 /// leads to (example.com -> www.example.com). None = no window.
 #[tauri::command]
 pub async fn browser_site(app: AppHandle, origin: Option<String>) -> Result<Option<String>, String> {
     let state = app.state::<App>();
-    let mut site = state.browser.lock().await;
-    *site = None;
+    let mut sites = state.browser.lock().await;
+    sites.clear();
     close(&app);
     let Some(wanted) = origin.as_deref().and_then(origin_of) else { return Ok(None) };
+    let Some(site) = open(&app, &wanted).await? else { return Ok(None) };
+    let at = site.origin.clone();
+    sites.push(site);
+    Ok(Some(at))
+}
+
+/// A page of the scan is at another address than the first window stands at (a shop on its
+/// own subdomain): that address gets a window of its own, once. Only while a scan uses the
+/// browser engine at all.
+async fn also(app: &AppHandle, url: &str) {
+    let Some(wanted) = origin_of(url) else { return };
+    let state = app.state::<App>();
+    let mut sites = state.browser.lock().await;
+    if sites.is_empty() || sites.len() >= MAX_SITES || sites.iter().any(|s| s.asked == wanted || s.origin == wanted) {
+        return;
+    }
+    let site = match open(app, &wanted).await {
+        Ok(Some(s)) => s,
+        // No window for it: remembered, so it is not tried again for every page.
+        _ => Site { asked: wanted.clone(), origin: wanted, label: String::new(), shown: false.into(), first: false.into() },
+    };
+    sites.push(site);
+}
+
+/// Opens the hidden window for one address. None = it may not be shown, or did not open.
+async fn open(app: &AppHandle, wanted: &str) -> Result<Option<Site>, String> {
+    let app = app.clone();
+    let wanted = wanted.to_string();
     let target = crate::signin::web(&format!("{wanted}/robots.txt"))?;
     if !crate::signin::may_show(&target) {
         return Ok(None);
@@ -167,18 +204,15 @@ pub async fn browser_site(app: AppHandle, origin: Option<String>) -> Result<Opti
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     };
-    *site = Some(Site { origin: stands_at.clone(), label, first: true.into() });
-    Ok(Some(stands_at))
+    Ok(Some(Site { asked: wanted, origin: stands_at, label, shown: false.into(), first: true.into() }))
 }
 
 /// The window, if it stands at this address's site.
 async fn window_for(app: &AppHandle, url: &str) -> Option<WebviewWindow> {
     let state = app.state::<App>();
-    let site = state.browser.lock().await;
-    let s = site.as_ref()?;
-    if origin_of(url)? != s.origin {
-        return None;
-    }
+    let sites = state.browser.lock().await;
+    let origin = origin_of(url)?;
+    let s = sites.iter().find(|s| s.origin == origin && !s.label.is_empty())?;
     app.get_webview_window(&s.label)
 }
 
@@ -261,6 +295,7 @@ async fn send(app: &AppHandle, net: &Net, method: &str, url: &str, body: &str, s
 
 /// A page of the site. None = not this window's site, or it could not be done here.
 pub async fn page(app: &AppHandle, net: &Net, url: &str) -> Option<FetchResult> {
+    also(app, url).await;
     let a = send(app, net, "GET", url, "page", false).await?;
     if a.check {
         // Not a page of the site: the site wants a person to prove they are one first.
@@ -272,8 +307,9 @@ pub async fn page(app: &AppHandle, net: &Net, url: &str) -> Option<FetchResult> 
     // go first, so they win over what the window says about the same cookie.
     let first = {
         let state = app.state::<App>();
-        let site = state.browser.lock().await;
-        site.as_ref().is_some_and(|s| s.first.swap(false, Ordering::Relaxed))
+        let sites = state.browser.lock().await;
+        let origin = origin_of(url).unwrap_or_default();
+        sites.iter().find(|s| s.origin == origin).is_some_and(|s| s.first.swap(false, Ordering::Relaxed))
     };
     if first && (200..300).contains(&a.status) {
         cookies = net.header_cookies(url).await;
@@ -337,6 +373,13 @@ pub async fn probe(app: &AppHandle, net: &Net, url: &str) -> Option<LinkStatus> 
 pub async fn browser_person_open(app: AppHandle, url: String) -> Result<bool, String> {
     let target = crate::signin::web(&url)?;
     let Some(win) = window_for(&app, target.as_str()).await else { return Ok(false) };
+    {
+        let state = app.state::<App>();
+        let sites = state.browser.lock().await;
+        if let Some(s) = sites.iter().find(|s| s.label == win.label()) {
+            s.shown.store(true, Ordering::Relaxed);
+        }
+    }
     // The page must work as in any browser for the person: the window's guard stands aside.
     crate::tool::ask(&win, "sessionStorage.setItem('__sitescanPerson', '1'); 'ok'".into(), Duration::from_secs(5)).await.ok_or("The window did not answer.")?;
     win.navigate(target).map_err(|e| e.to_string())?;
@@ -362,10 +405,11 @@ pub async fn browser_person_open(app: AppHandle, url: String) -> Result<bool, St
 pub async fn browser_person_done(app: AppHandle) -> Result<(), String> {
     let (label, origin) = {
         let state = app.state::<App>();
-        let site = state.browser.lock().await;
-        match site.as_ref() {
-            Some(s) => (s.label.clone(), s.origin.clone()),
-            None => return Ok(()),
+        let sites = state.browser.lock().await;
+        // The window a person was shown; none marked (an older caller): the first one.
+        match sites.iter().find(|s| s.shown.swap(false, Ordering::Relaxed)).or(sites.first()) {
+            Some(s) if !s.label.is_empty() => (s.label.clone(), s.origin.clone()),
+            _ => return Ok(()),
         }
     };
     let Some(win) = app.get_webview_window(&label) else { return Ok(()) };

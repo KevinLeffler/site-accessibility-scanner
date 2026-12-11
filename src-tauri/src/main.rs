@@ -28,8 +28,8 @@ struct App {
     signin_lock: tokio::sync::Mutex<()>,
     /// One tool of another company is checked at a time (they share one hidden window).
     tool_lock: tokio::sync::Mutex<()>,
-    /// The site whose pages the browser engine downloads, while a scan runs (browser.rs).
-    browser: tokio::sync::Mutex<Option<browser::Site>>,
+    /// The addresses whose pages the browser engine downloads, while a scan runs (browser.rs).
+    browser: tokio::sync::Mutex<Vec<browser::Site>>,
 }
 
 // ---------------- scanning ----------------
@@ -345,7 +345,7 @@ fn main() {
                 signin_for: Mutex::new(None),
                 signin_lock: tokio::sync::Mutex::new(()),
                 tool_lock: tokio::sync::Mutex::new(()),
-                browser: tokio::sync::Mutex::new(None),
+                browser: tokio::sync::Mutex::new(Vec::new()),
             });
             if quiet_windows() {
                 if let Some(main) = app.get_webview_window("main") {
