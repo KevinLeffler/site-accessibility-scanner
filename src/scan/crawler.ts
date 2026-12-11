@@ -1041,11 +1041,23 @@ export class Crawler {
     return Math.min(20, Math.max(0.2, this.settings.speed ?? 1));
   }
 
+  /**
+   * Goes up each time the pages on their way are dropped (the site refused page after page,
+   * asked for a person, or a new sign-in): a page still waiting for its turn is then not asked
+   * for at all. Without this the waiting requests went out after the scan had said it stopped
+   * asking, and were asked for again on Resume.
+   */
+  private fetchGen = 0;
+
   private async fetchPage(url: string): Promise<FetchResult> {
     if (isDesktop) return call<FetchResult>('fetch_page', { url }); // Rust keeps to the speed limit
+    const gen = this.fetchGen;
     const wait = this.lastBrowserFetch + 1000 / this.speed - Date.now();
     this.lastBrowserFetch = Date.now() + Math.max(0, wait);
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    // Paused while it waited: nothing goes out until the scan carries on.
+    await this.gate();
+    if (gen !== this.fetchGen || this.stopped) return { status: 0, finalUrl: url, contentType: '', html: null, bytes: 0, error: 'not asked' };
     return browserFetch(url);
   }
 
@@ -1372,6 +1384,7 @@ export class Crawler {
     const again = (items: Item[]) => {
       const back = [...items, ...[...inflight.values()].map((x) => x.item)];
       inflight.clear();
+      this.fetchGen++; // pages waiting for their turn are not asked for after all
       this.careful = Math.min(back.length, CAREFUL_MAX);
       for (const it of back.reverse()) {
         this.leftSite = this.leftSite.filter((u) => u !== it.url);
@@ -1438,6 +1451,7 @@ export class Crawler {
             // Pages already on their way were asked for before the check: ask again after it.
             for (const x of inflight.values()) this.queue.unshift(x.item);
             inflight.clear();
+            this.fetchGen++; // pages waiting for their turn are not asked for after all
             await this.waitForPerson(item.url);
             continue;
           }
@@ -1479,6 +1493,7 @@ export class Crawler {
             const again = this.refusedLately.splice(0);
             for (const x of inflight.values()) this.queue.unshift(x.item);
             inflight.clear();
+            this.fetchGen++; // pages waiting for their turn are not asked for after all
             for (const it of again.reverse()) this.queue.unshift(it);
             this.keepsRefusing = true;
             this.pause();
