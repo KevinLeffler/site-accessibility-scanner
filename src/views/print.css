@@ -1,0 +1,89 @@
+/* The report on paper and as a PDF (ReportPrint.tsx). On screen it is never shown. */
+.print-doc { display: none; }
+
+@page {
+  size: auto;
+  margin: 14mm 14mm 17mm;
+  @bottom-left { content: "Site Accessibility Scanner"; font: 8pt "Segoe UI", Arial, sans-serif; color: #6b7480; }
+  @bottom-right { content: counter(page) " / " counter(pages); font: 8pt "Segoe UI", Arial, sans-serif; color: #6b7480; }
+}
+
+@media print {
+  :root { color-scheme: light !important; background: #fff !important; }
+  html, body { background: #fff !important; height: auto !important; width: auto !important; min-width: 0 !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: visible !important; display: block !important; }
+  /* Only the document: the app (and anything else on the page) stays off the paper. */
+  body > *:not(.print-doc) { display: none !important; }
+  .print-doc {
+    --pd-ink: #14212b; --pd-soft: #5a6a74; --pd-line: #d5dee2; --pd-teal: #0b6b5f;
+    --pd-bad: #b3261e; --pd-mid: #e0a100; --pd-good: #1c9c8a;
+    display: block; width: 100%; max-width: 100%; overflow: hidden; color: var(--pd-ink); background: #fff;
+    font: 10pt/1.45 "Segoe UI", Arial, Helvetica, sans-serif;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  .print-doc * { box-sizing: border-box; }
+  .print-doc h1, .print-doc h2, .print-doc h3, .print-doc p { margin: 0; color: inherit; }
+
+  /* First page: a calm white head with the score */
+  .pd-head { display: grid; grid-template-columns: 1fr 34mm; gap: 8mm; align-items: center; padding-bottom: 6mm; border-bottom: 1.2pt solid var(--pd-teal); }
+  .pd-kicker { font-size: 8pt; letter-spacing: 1.6pt; text-transform: uppercase; color: var(--pd-teal); font-weight: 600; }
+  .pd-head h1 { font-size: 24pt; line-height: 1.15; font-weight: 700; margin: 2mm 0 1.5mm; overflow-wrap: anywhere; }
+  .pd-head p { color: var(--pd-soft); font-size: 9.5pt; }
+  .pd-ring { width: 34mm; height: 34mm; border-radius: 50%; display: grid; place-items: center; }
+  .pd-ring > div { width: 27mm; height: 27mm; border-radius: 50%; background: #fff; display: grid; place-content: center; text-align: center; }
+  .pd-ring b { font-size: 24pt; line-height: 1; display: block; }
+  .pd-ring span { font-size: 7pt; color: var(--pd-soft); display: block; }
+  .pd-ring em { font-style: normal; font-weight: 600; font-size: 7.5pt; display: block; }
+
+  .pd-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3mm; margin-top: 6mm; }
+  .pd-tile { border: 0.8pt solid var(--pd-line); border-top: 3pt solid; border-radius: 2mm; padding: 3mm 4mm; }
+  .pd-tile b { font-size: 20pt; line-height: 1.1; display: block; }
+  .pd-tile span { font-size: 8.5pt; color: var(--pd-soft); }
+  .pd-t1 { border-top-color: #b3261e; } .pd-t1 b { color: #b3261e; }
+  .pd-t2 { border-top-color: #b25e00; } .pd-t2 b { color: #b25e00; }
+  .pd-t3 { border-top-color: #6a3fa0; } .pd-t3 b { color: #6a3fa0; }
+  .pd-t4 { border-top-color: #3a5a78; } .pd-t4 b { color: #3a5a78; }
+
+  .print-doc h2 { font-size: 9.5pt; text-transform: uppercase; letter-spacing: 1.1pt; color: var(--pd-teal); margin: 7mm 0 3mm; break-after: avoid; }
+  .pd-bar { display: grid; grid-template-columns: 44mm 1fr 9mm 8mm; gap: 3mm; align-items: center; font-size: 9.5pt; margin-bottom: 1.8mm; break-inside: avoid; }
+  .pd-track { height: 3mm; background: #e6ecee; border-radius: 1.5mm; overflow: hidden; }
+  .pd-track i { display: block; height: 100%; border-radius: 1.5mm; }
+  .pd-track i.pd-bad { background: var(--pd-bad); } .pd-track i.pd-mid { background: var(--pd-mid); } .pd-track i.pd-good { background: var(--pd-good); }
+  .pd-bar b { text-align: right; } .pd-bar em { font-style: normal; font-weight: 700; text-align: center; background: #e6ecee; border-radius: 1mm; }
+
+  .pd-first > div { display: grid; grid-template-columns: 20mm 1fr auto; gap: 3mm; align-items: center; background: #f4f7f8; border-radius: 2mm; padding: 2mm 3mm; margin-bottom: 1.6mm; font-size: 9.5pt; break-inside: avoid; }
+  .pd-first small { color: var(--pd-soft); font-size: 8.5pt; }
+  .pd-pill { font-size: 7.5pt; font-weight: 700; color: #fff; border-radius: 10mm; text-align: center; padding: 0.6mm 0; }
+  .pd-pill.pd-critical { background: #b3261e; } .pd-pill.pd-serious { background: #b25e00; } .pd-pill.pd-moderate { background: #7a6a00; } .pd-pill.pd-minor { background: #3a5a78; }
+
+  .pd-notes { margin-top: 6mm; border-left: 2pt solid var(--pd-teal); padding: 1mm 0 1mm 4mm; font-size: 9pt; break-inside: avoid; }
+  .pd-notes b { display: block; font-size: 8pt; letter-spacing: 0.8pt; text-transform: uppercase; color: var(--pd-teal); margin-bottom: 1mm; }
+  .pd-notes p { margin-bottom: 1mm; overflow-wrap: anywhere; }
+  .pd-small { font-size: 8pt; color: var(--pd-soft); margin-top: 4mm !important; }
+  .pd-made { margin-top: 8mm !important; }
+
+  /* The parts after the first page */
+  .pd-part { break-before: page; display: flex; justify-content: space-between; align-items: baseline; gap: 6mm; border-bottom: 1.2pt solid var(--pd-teal); padding-bottom: 2mm; margin-bottom: 4mm; }
+  .pd-part b { font-size: 15pt; font-weight: 700; }
+  .pd-part span { font-size: 9pt; color: var(--pd-soft); text-align: right; }
+  .pd-sec { margin: 5mm 0 3mm; break-after: avoid; }
+  .pd-sec h2 { margin: 0 0 0.5mm; }
+  .pd-sec span { font-size: 8.5pt; color: var(--pd-soft); }
+
+  .pd-card { border: 0.8pt solid var(--pd-line); border-left: 3.5pt solid #3a5a78; border-radius: 2mm; padding: 3mm 4mm; margin-bottom: 3mm; break-inside: avoid; }
+  .pd-card.pd-critical { border-left-color: #b3261e; } .pd-card.pd-serious { border-left-color: #b25e00; }
+  .pd-card.pd-moderate { border-left-color: #c9a400; } .pd-card.pd-review { border-left-color: #6a3fa0; }
+  .pd-card h3 { font-size: 11pt; font-weight: 700; }
+  .pd-meta { font-size: 8pt; color: var(--pd-soft); margin: 0.6mm 0 2mm; }
+  .pd-two { display: grid; grid-template-columns: 1fr 1fr; gap: 5mm; font-size: 9pt; line-height: 1.45; }
+  .pd-two b { display: block; font-size: 7.5pt; letter-spacing: 0.8pt; text-transform: uppercase; color: var(--pd-teal); margin-bottom: 0.4mm; }
+  .pd-two div { overflow-wrap: anywhere; }
+  .pd-where { background: #f4f7f8; border-radius: 1.5mm; padding: 1.6mm 2.5mm; margin-top: 2.4mm; font-size: 8pt; line-height: 1.5; }
+  .pd-sel { font-family: Consolas, "Courier New", monospace; font-size: 7.6pt; overflow-wrap: anywhere; }
+  .pd-on, .pd-note, .pd-more { color: var(--pd-soft); }
+
+  .pd-table { width: 100%; border-collapse: collapse; font-size: 8.5pt; }
+  .pd-table th { text-align: left; font-size: 7.5pt; letter-spacing: 0.8pt; text-transform: uppercase; color: var(--pd-soft); border-bottom: 1pt solid var(--pd-ink); padding: 1mm 2mm 1mm 0; }
+  .pd-table td { border-bottom: 0.6pt solid var(--pd-line); padding: 1.2mm 2mm 1.2mm 0; vertical-align: top; overflow-wrap: anywhere; }
+  .pd-table tr { break-inside: avoid; }
+  .pd-table thead { display: table-header-group; }
+}

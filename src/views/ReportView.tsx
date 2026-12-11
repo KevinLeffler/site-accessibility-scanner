@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { Category, Report, Severity } from '../shared/types';
 import { CATEGORY_INFO, SEVERITY_INFO, standardText } from '../shared/types';
 import { byLevel, groupProblems, LEVEL_RANK, noPagesReason, targetLevel, overallScore, scoreCategories, siteName, type Problem } from '../shared/report';
@@ -8,6 +9,7 @@ import { ChangeSincePrevious, LinksTable, PagesTable, previousScan, ProblemRow }
 import { useScan } from '../scan/controller';
 import { CAT_COLOR, CAT_ICON, fmtDate, go, Icon, saveFile, scoreColor, scoreWords, SEV_COLOR } from '../ui/common';
 import { FixDialog } from './FixDialog';
+import { ReportPrint } from './ReportPrint';
 import { DISCLAIMER } from '../shared/disclaimer';
 import { onSiteWords, withoutSiteWords } from '../scan/sitewords';
 
@@ -69,6 +71,15 @@ function ReportBody({ report }: { report: Report }) {
   const [pageFilter, setPageFilter] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [fixOpen, setFixOpen] = useState(false);
+  // The paper version is built only while printing (Download > Print, or Ctrl+P).
+  const [printing, setPrinting] = useState(false);
+  useEffect(() => {
+    const on = () => flushSync(() => setPrinting(true));
+    const off = () => setPrinting(false);
+    window.addEventListener('beforeprint', on);
+    window.addEventListener('afterprint', off);
+    return () => { window.removeEventListener('beforeprint', on); window.removeEventListener('afterprint', off); };
+  }, []);
 
   const fixes = problems.filter((p) => p.kind === 'violation');
   const reviews = problems.filter((p) => p.kind === 'review');
@@ -184,6 +195,7 @@ function ReportBody({ report }: { report: Report }) {
         </div>
       </section>
 
+      {printing && <ReportPrint report={report} problems={problems} scores={scores} overall={overall} />}
       {prev && <ChangeSincePrevious report={report} problems={fixes} prevId={prev} />}
 
       {(report.notes?.length ?? 0) > 0 && (
@@ -284,7 +296,7 @@ function DownloadMenu({ report }: { report: Report }) {
           <button className="btn btn-ghost" style={{ justifyContent: 'flex-start' }} type="button" onClick={() => { void saveFile('ACCESSIBILITY-FIXES.md', toMarkdown(report), 'text/markdown'); setOpen(false); }}>Fix plan for AI (.md)</button>
           <button className="btn btn-ghost" style={{ justifyContent: 'flex-start' }} type="button" onClick={() => { void saveFile(base + '.json', reportFileText(report), 'application/json'); setOpen(false); }}>Report file to send or keep (.json)</button>
           <button className="btn btn-ghost" style={{ justifyContent: 'flex-start' }} type="button" onClick={() => { void saveFile(base + '.csv', toCsv(report), 'text/csv'); setOpen(false); }}>Spreadsheet (.csv)</button>
-          <button className="btn btn-ghost" style={{ justifyContent: 'flex-start' }} type="button" onClick={() => { setOpen(false); setTimeout(() => window.print(), 50); }}>Print or save as PDF</button>
+          <button className="btn btn-ghost" style={{ justifyContent: 'flex-start' }} type="button" onClick={() => { setOpen(false); setTimeout(() => window.print(), 50); }}>PDF report (print or save)</button>
         </div>
       )}
     </div>
