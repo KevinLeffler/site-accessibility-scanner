@@ -478,6 +478,20 @@ export const RULES: Record<string, RuleMeta> = {
     fix: 'Underline links that sit inside sentences (text-decoration: underline). Or make the link colour 3:1 against the nearby text and add an underline on :hover and :focus.',
     standards: ['WCAG 2.0 A 1.4.1', 'WCAG technique G183'], wcagLevel: 'A', commonlyCited: true,
   },
+  'a11y-label-not-in-name': {
+    category: 'accessibility', severity: 'serious',
+    title: 'The words people see are not in the name assistive tech reads out',
+    why: 'People who use speech to control a computer say the words they see ("click Cart"). Here the name read out is different: part of the visible text is hidden from assistive tech, or other words take its place. The command does not work, and screen reader users hear something other than what is shown.',
+    fix: 'Make the name start with the visible words, in the same order. Do not hide visible words with aria-hidden, and do not swap them for other words in hidden text. Extra words after the visible ones are fine ("Cart, 3 items").',
+    standards: ['WCAG 2.1 A 2.5.3'], wcagLevel: 'A',
+  },
+  'a11y-same-link-different-place': {
+    category: 'accessibility', severity: 'serious',
+    title: 'Links that look the same go to different places',
+    why: 'Two or more links have the same words and the same text around them, but go to different pages. Screen reader users often list the links of a page, and nothing tells them which one is which.',
+    fix: 'Give each link words that say where it goes (add the colour, size or other difference), or add visually hidden text that tells them apart. If they should go to the same page, point them to it.',
+    standards: ['WCAG 2.0 A 2.4.4', 'WCAG failure F63'], wcagLevel: 'A',
+  },
 
   // ---- Accessibility: phone screens, zoom, spacing, motion, embedded parts ----
   'a11y-reflow': {

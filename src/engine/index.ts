@@ -9,6 +9,7 @@ import { RULES } from './rules';
 import { axeText } from './axeMeta';
 import { collectWords, extraChecks, focusRuleMatcher, hiddenParts, movingAndEmbedded, reflowProblems, textSpacingProblems } from './extras';
 import { keyboardChecks } from './keyboard';
+import { labelNotInName, sameLinksDifferentPlaces } from './names';
 import { judgeContrast } from './contrast';
 import { finalizeReport, groupProblems, makeReport, overallScore, ruleIssue, scoreCategories, TOOL_NAME } from '../shared/report';
 import { agentPrompt, toCsv, toMarkdown } from '../shared/markdown';
@@ -760,6 +761,20 @@ export async function scanDocument(opts: EngineOptions = {}): Promise<PageResult
     }
   }
   issues.push(...customChecks(pageUrl, settings, opts.focusCheck !== false));
+  if (a11y) {
+    // What a sighted person sees against what assistive tech reads out (names from axe-core).
+    try {
+      axe.setup(document);
+      const mismatch = labelNotInName(isVisible);
+      if (mismatch.length) issues.push(ruleIssue('a11y-label-not-in-name', nodes(mismatch.map((x) => x.el), noteFrom(mismatch))));
+      const twins = sameLinksDifferentPlaces(isVisible, destination);
+      if (twins.length) issues.push(ruleIssue('a11y-same-link-different-place', nodes(twins.map((x) => x.el), noteFrom(twins))));
+    } catch {
+      /* skip */
+    } finally {
+      try { axe.teardown(); } catch { /* not set up */ }
+    }
+  }
   let tabStops: number | undefined;
   if (opts.keyboard && settings.categories.includes('accessibility')) {
     try {
