@@ -74,7 +74,7 @@ export const WHATS_NEW: Entry[] = [
 const SEEN_KEY = 'sitescan.seenVersion';
 /** A title ends with a full stop, unless it already ends with a mark of its own. */
 const stop = (t: string) => (/[.?!]["']?$/.test(t) ? t : t + '.');
-/** At most this many versions are shown at once (someone who skipped many updates). */
+/** At most this many versions are shown in full (someone who skipped many updates). */
 const MAX_VERSIONS = 3;
 
 /** -1, 0 or 1, comparing "0.6.0" style version numbers. */
@@ -95,7 +95,12 @@ export function compareVersions(a: string, b: string): number {
  */
 export function entriesToShow(seen: string | null, hasReports: boolean, current = appVersion, all = WHATS_NEW): Entry[] {
   if (!seen && !hasReports) return [];
-  return all.filter((e) => compareVersions(e.version, current) <= 0 && (!seen || compareVersions(e.version, seen) > 0)).slice(0, MAX_VERSIONS);
+  const due = all.filter((e) => compareVersions(e.version, current) <= 0 && (!seen || compareVersions(e.version, seen) > 0));
+  // Older than the newest few: only what a person must know (a score that may change) is kept.
+  const older = due.slice(MAX_VERSIONS)
+    .map((e) => ({ ...e, items: e.items.filter((i) => i.important) }))
+    .filter((e) => e.items.length > 0);
+  return [...due.slice(0, MAX_VERSIONS), ...older];
 }
 
 export function WhatsNew() {
@@ -159,11 +164,13 @@ export function WhatsNew() {
             {e.items.filter((i) => i.important).map((i) => (
               <div key={i.title} className="callout warn"><p><b>{stop(i.title)}</b> {i.text}</p></div>
             ))}
-            <ul>
-              {e.items.filter((i) => !i.important).map((i) => (
-                <li key={i.title}><b>{stop(i.title)}</b> {i.text}</li>
-              ))}
-            </ul>
+            {e.items.some((i) => !i.important) && (
+              <ul>
+                {e.items.filter((i) => !i.important).map((i) => (
+                  <li key={i.title}><b>{stop(i.title)}</b> {i.text}</li>
+                ))}
+              </ul>
+            )}
           </section>
         ))}
         <div className="whats-new-foot">
