@@ -216,6 +216,21 @@ async fn window_for(app: &AppHandle, url: &str) -> Option<WebviewWindow> {
     app.get_webview_window(&s.label)
 }
 
+/// The same page at the site the window stands at, when this address is at the site that
+/// was asked for and sent the window on to another one.
+async fn moved_to(app: &AppHandle, url: &str) -> Option<String> {
+    let origin = origin_of(url)?;
+    let state = app.state::<App>();
+    let sites = state.browser.lock().await;
+    let s = sites.iter().find(|s| s.asked == origin && s.origin != origin && !s.label.is_empty())?;
+    let mut u = url::Url::parse(url).ok()?;
+    let to = url::Url::parse(&s.origin).ok()?;
+    u.set_scheme(to.scheme()).ok()?;
+    u.set_host(to.host_str()).ok()?;
+    u.set_port(to.port()).ok()?;
+    Some(u.into())
+}
+
 /// One request from inside the window. `body`: "page" (text if it is a web page), "text"
 /// (text always) or "none". None = the window could not do it.
 async fn request(win: &WebviewWindow, method: &str, url: &str, body: &str) -> Option<Answer> {
@@ -295,6 +310,11 @@ async fn send(app: &AppHandle, net: &Net, method: &str, url: &str, body: &str, s
 
 /// A page of the site. None = not this window's site, or it could not be done here.
 pub async fn page(app: &AppHandle, net: &Net, url: &str) -> Option<FetchResult> {
+    // The address asked for sends visitors on to the one the window stands at (example.com ->
+    // www.example.com): the page is asked for there, by the window. The plain downloader would
+    // follow the same move, but a site's guard may refuse it, and the scan would end at once.
+    let moved = moved_to(app, url).await;
+    let url = moved.as_deref().unwrap_or(url);
     also(app, url).await;
     let a = send(app, net, "GET", url, "page", false).await?;
     if a.check {
