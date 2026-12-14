@@ -19,6 +19,16 @@ interface Entry {
 /** Newest first. */
 export const WHATS_NEW: Entry[] = [
   {
+    version: '0.6.3',
+    items: [
+      {
+        title: 'An address without "www" works again',
+        text: 'If you typed your-site.com and the site moves visitors to www.your-site.com, the scan could end at once with "No pages could be checked" and HTTP 403. The first page was asked for in the wrong way, and the site\'s bot guard refused it. The scan now follows the move.',
+        important: true,
+      },
+    ],
+  },
+  {
     version: '0.6.2',
     items: [
       {
