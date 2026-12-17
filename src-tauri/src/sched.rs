@@ -90,7 +90,7 @@ fn clean_name(s: &str) -> String {
 
 /// The program a scheduled run starts. Inside an AppImage the running file sits in a
 /// temporary mount, so use the AppImage itself.
-fn app_path() -> Result<String, String> {
+pub fn app_path() -> Result<String, String> {
     if let Some(a) = std::env::var_os("APPIMAGE") {
         return Ok(a.to_string_lossy().to_string());
     }

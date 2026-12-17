@@ -4,6 +4,7 @@ import { SCOPE_LABEL, type Scope } from '../scan/crawler';
 import { useScan } from '../scan/controller';
 import { Icon, useToast } from '../ui/common';
 import { PageLimitField } from './forms';
+import { AgentSetup } from './AgentSetup';
 import { speedText, standardText } from '../shared/types';
 
 interface Row {
@@ -141,6 +142,9 @@ export function ScheduleView() {
       <div className="grid-2" style={{ alignItems: 'start', marginTop: 18 }}>
         <EmailSetup />
         <ChatSetup />
+      </div>
+      <div style={{ marginTop: 18 }}>
+        <AgentSetup />
       </div>
     </section>
   );

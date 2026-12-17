@@ -51,6 +51,12 @@
     "allow-tool-cancel",
     "allow-browser-site",
     "allow-browser-person-open",
-    "allow-browser-person-done"
+    "allow-browser-person-done",
+    "allow-agent-settings-load",
+    "allow-agent-settings-save",
+    "allow-agent-info",
+    "allow-agent-pick-folder",
+    "allow-agent-hand-off",
+    "allow-mcp-next"
   ]
 }

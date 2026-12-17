@@ -6,6 +6,7 @@
 
 mod browser;
 mod net;
+mod agent;
 mod sched;
 mod signin;
 mod store;
@@ -30,6 +31,8 @@ struct App {
     tool_lock: tokio::sync::Mutex<()>,
     /// The addresses whose pages the browser engine downloads, while a scan runs (browser.rs).
     browser: tokio::sync::Mutex<Vec<browser::Site>>,
+    /// Tool calls of an AI agent, when the app was started with --mcp (agent.rs).
+    mcp: agent::Mcp,
 }
 
 // ---------------- scanning ----------------
@@ -280,7 +283,8 @@ fn quit(app_handle: tauri::AppHandle) {
 /// the screen and never come to the front, so a test run does not take the screen or the
 /// keyboard away from the person working at the computer.
 pub fn quiet_windows() -> bool {
-    std::env::var("SITESCAN_TEST_WINDOWS").is_ok_and(|v| v == "offscreen")
+    // Started for an AI agent (--mcp): the app works for the agent and shows nothing.
+    std::env::var("SITESCAN_TEST_WINDOWS").is_ok_and(|v| v == "offscreen") || agent::mcp_mode()
 }
 
 /// Shows a window in a quiet test run: well outside every screen, and without bringing it
@@ -346,7 +350,11 @@ fn main() {
                 signin_lock: tokio::sync::Mutex::new(()),
                 tool_lock: tokio::sync::Mutex::new(()),
                 browser: tokio::sync::Mutex::new(Vec::new()),
+                mcp: agent::Mcp::new(),
             });
+            if agent::mcp_mode() {
+                agent::serve(app.handle().clone());
+            }
             if quiet_windows() {
                 if let Some(main) = app.get_webview_window("main") {
                     show_quietly(&main);
@@ -406,7 +414,13 @@ fn main() {
             tool::tool_cancel,
             browser::browser_site,
             browser::browser_person_open,
-            browser::browser_person_done
+            browser::browser_person_done,
+            agent::agent_settings_load,
+            agent::agent_settings_save,
+            agent::agent_info,
+            agent::agent_pick_folder,
+            agent::agent_hand_off,
+            agent::mcp_next
         ])
         .run(context)
         .expect("error while running Site Accessibility Scanner");

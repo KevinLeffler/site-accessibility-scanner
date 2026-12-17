@@ -291,3 +291,8 @@ table.data td.url { max-width: 460px; overflow: hidden; text-overflow: ellipsis;
 .vendor-list summary { cursor: pointer; color: var(--accent); width: fit-content; }
 .vendor-list pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 0; font-size: 0.85rem; }
 .tag-vendor { color: #c9d6ff; border-color: rgba(140, 165, 255, 0.4); }
+
+/* Hand-off to an AI agent (Scheduled scans page). */
+.agent-rule { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px 14px; margin: 0; min-width: 0; }
+.agent-rule legend { padding: 0 6px; font-weight: 600; }
+.code-line { margin: 0; padding: 10px 12px; background: #0d1116; border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; color: #d7dee8; font-size: 0.86rem; }
