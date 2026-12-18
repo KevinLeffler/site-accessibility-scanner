@@ -196,7 +196,7 @@ export const RULES: Record<string, RuleMeta> = {
   'seo-multiple-h1': {
     category: 'search', severity: 'minor',
     title: 'More than one top-level heading (h1), or the h1 is not at the top',
-    why: 'One h1, before the other headings, tells search engines and screen-reader users what the page is about. Hidden h1s count too (a slide show often has one per slide), and so does an h1 under a smaller heading.',
+    why: 'One h1, before the other headings, tells search engines and screen-reader users what the page is about. Hidden h1s are listed too (a slide show often has one per slide), and so is an h1 under a smaller heading. A page with one h1 that shows and others switched off with display: none is not reported.',
     fix: 'Keep one <h1> for the page topic, above the other headings. Change the others to <h2> or lower. A logo is not a heading on every page.',
   },
   'seo-canonical-missing': {
@@ -338,7 +338,7 @@ export const RULES: Record<string, RuleMeta> = {
   'perf-slow-page': {
     category: 'usability', severity: 'moderate',
     title: 'Page is slow to arrive',
-    why: 'The page\'s HTML took more than 5 seconds to download, before any picture or script. Many visitors leave a page that takes this long, and search engines rank slow pages lower. (Measured once, from this computer: check again if it was a busy moment.)',
+    why: 'The page\'s HTML took more than 5 seconds to download, before any picture or script. Many visitors leave a page that takes this long, and search engines rank slow pages lower. (Measured from this computer. A full-site scan asks a slow page a second time and keeps the faster time; check again if it was a busy moment.)',
     fix: 'Look at what the server does to build this page: slow apps or plugins, big product lists, no caching. Ask your host or platform why the page is slow.',
   },
   'perf-render-blocking-script': {
@@ -695,7 +695,7 @@ export const RULES: Record<string, RuleMeta> = {
     category: 'standards', severity: 'minor', kind: 'review',
     title: 'role that repeats what the element already is',
     why: 'Some elements already have a role: a <ul> is a list, a <nav> is navigation, a <button> is a button. The ARIA in HTML rules say not to set the same role again: it adds nothing and clutters the code.',
-    fix: 'Remove the role attribute. One exception: role="list" on a list whose bullets were removed with CSS, which some Safari versions otherwise stop reading as a list. That one can stay on purpose.',
+    fix: 'Remove the role attribute. (role="list" on a list whose bullets were removed with CSS is not reported: some Safari versions otherwise stop reading it as a list.)',
     standards: ['ARIA in HTML'],
   },
   'std-article-no-heading': {
@@ -845,7 +845,7 @@ export const RULES: Record<string, RuleMeta> = {
     category: 'accessibility', severity: 'serious',
     title: 'Keyboard focus goes to something you cannot see',
     why: 'The Tab key stops on links or controls that are hidden (a closed menu, an off-screen panel). Keyboard users press Tab and focus disappears; they lose their place and must press Tab many times to get past.',
-    fix: 'When a menu or panel is closed, take it out of the Tab order too: display: none, visibility: hidden, the hidden or inert attribute. If it is meant to appear on focus (a "skip to content" link), make sure it moves into view on :focus.',
+    fix: 'First press Tab on the real page to see it: the scan works out the Tab order without pressing keys. When a menu or panel is closed, take it out of the Tab order too: display: none, visibility: hidden, the hidden or inert attribute. If it is meant to appear on focus (a "skip to content" link), make sure it moves into view on :focus.',
     standards: ['WCAG 2.0 A 2.4.3', 'WCAG 2.0 AA 2.4.7'], wcagLevel: 'AA', commonlyCited: true,
   },
   'kb-hover-menu': {

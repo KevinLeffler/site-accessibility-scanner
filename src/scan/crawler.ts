@@ -9,7 +9,7 @@
 import type { IssueNode, LinkInfo, PageResult, Report, ScanSettings, Severity } from '../shared/types';
 import { pageLimit } from '../shared/types';
 import type { Issue } from '../shared/types';
-import { finalizeReport, makeReport, nodeKey, noteDownloadTime, ruleIssue } from '../shared/report';
+import { finalizeReport, makeReport, nodeKey, noteDownloadTime, ruleIssue, SLOW_PAGE_MS } from '../shared/report';
 import { PageClock, SteadyEta, timeLeft } from './eta';
 import { cookieIssues } from './cookies';
 import { NodeInterner, packReport, unpackReport, type PackedReport } from '../shared/pack';
@@ -311,6 +311,16 @@ export function actionLike(u: URL, text = ''): boolean {
     const name = t.trim().replace(/\s+/g, ' ').slice(0, 80);
     return SIGN_OUT_TEXT.test(name) || ACTION_TEXT.test(name);
   });
+}
+
+/**
+ * A hand-over step of signing in: an OAuth / OpenID "authorize" address or a single sign-on
+ * address, with the values such a step carries after the "?". Visitors never stay on it.
+ */
+export function signInStep(u: URL): boolean {
+  if (!/\/(?:oauth2?|openid-connect|openid|saml2?|sso)(?:\/|$)|\/authorize\/?$/i.test(u.pathname)) return false;
+  const keys = [...u.searchParams.keys()].map((k) => k.toLowerCase());
+  return ['client_id', 'redirect_uri', 'response_type', 'samlrequest', 'state', 'nonce', 'code_challenge'].filter((k) => keys.includes(k)).length >= 2;
 }
 
 /** The same site, a sub-site of it, or the site it is a sub-site of (names without "www."). */
@@ -1726,6 +1736,12 @@ export class Crawler {
           this.noteAnswer(item, true, true);
           continue;
         }
+        // A step of signing in that hands the visitor on (OAuth, single sign-on): an empty page
+        // that is gone in a moment, made by the sign-in service. It is not a page of the site.
+        if (signInStep(final)) {
+          this.noteAnswer(item, true, true);
+          continue;
+        }
         if (!this.siteOf(final)) {
           this.leftSite.push(item.url); // a page of the site that redirects to another website
           this.noteAnswer(item, true, true);
@@ -1750,7 +1766,16 @@ export class Crawler {
         const page = await scanHtml(res.html, finalUrl, this.settings, host, isDesktop ? (href) => this.css.get(href) ?? null : undefined, await this.newSheets(res.html, finalUrl), (this.kb ??= new KeyboardPlan(this.settings, this.report.pages)), this.phonePlan, (this.scriptsPlan ??= new ScriptsPlan(this.settings, this.report.pages)));
         page.status = res.status;
         page.stats.bytes = res.bytes;
-        noteDownloadTime(page, res.ms, this.settings.categories);
+        // A slow answer may be one busy moment of the server: ask once more, keep the faster time.
+        let twice = false;
+        if ((res.ms ?? 0) > SLOW_PAGE_MS && this.settings.categories.includes('usability') && !this.stopped) {
+          const again = await this.fetchPage(item.url).catch(() => null);
+          if (again && again.status < 400 && again.ms) {
+            twice = true;
+            res.ms = Math.min(res.ms!, again.ms);
+          }
+        }
+        noteDownloadTime(page, res.ms, this.settings.categories, twice);
         if (res.cookies?.length && this.settings.categories.includes('privacy')) page.issues.push(...cookieIssues(res.cookies, finalUrl, this.cookiesSeen));
         // A tool of another company must never be able to end the scan of the site.
         await this.addFrameFindings(page).catch(() => {});

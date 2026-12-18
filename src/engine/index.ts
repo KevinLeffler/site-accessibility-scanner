@@ -10,7 +10,7 @@ import { axeText } from './axeMeta';
 import { adviceChecks, collectWords, extraChecks, finishAnimations, focusRuleMatcher, hiddenParts, inRunningText, movingAndEmbedded, reflowProblems, textSpacingProblems } from './extras';
 import { keyboardChecks } from './keyboard';
 import { labelNotInName, sameLinksDifferentPlaces } from './names';
-import { judgeContrast } from './contrast';
+import { clippedAway, judgeContrast } from './contrast';
 import { finalizeReport, groupProblems, makeReport, overallScore, ruleIssue, scoreCategories, TOOL_NAME } from '../shared/report';
 import { agentPrompt, toCsv, toMarkdown } from '../shared/markdown';
 
@@ -210,6 +210,8 @@ async function runAxe(settings: ScanSettings, pass: AxePass = {}): Promise<Issue
       const unsure: axe.NodeResult[] = [];
       for (const n of r.nodes) {
         const el = elementFor(n);
+        // Text for screen readers only (cut down to one dot): nobody sees its colours.
+        if (el && clippedAway(el)) continue;
         const icon = /non-text characters/i.test(n.failureSummary || '');
         const v = el && judgeContrast(el, level, icon);
         if (!v) unsure.push(n);
@@ -218,7 +220,8 @@ async function runAxe(settings: ScanSettings, pass: AxePass = {}): Promise<Issue
       if (failed.length) convert({ ...r, nodes: failed }, 'violation');
       if (icons.length) iconContrast.push(...icons);
       // What is left sits on pictures or gradients: a person has to look. A few examples are enough.
-      if (unsure.length) convert({ ...r, nodes: unsure.slice(0, 8) }, 'review');
+      // "Could not tell" is not "fails": it must not sit next to real contrast failures as High.
+      if (unsure.length) convert({ ...r, impact: 'moderate', nodes: unsure.slice(0, 8) }, 'review');
       continue;
     }
     if (r.id === 'identical-links-same-purpose') {
@@ -520,7 +523,10 @@ function customChecks(pageUrl: string, settings: ScanSettings, focusCheck = true
   const descText = desc?.getAttribute('content')?.trim() ?? '';
   if (!desc || !descText) add('seo-description-missing', [{ selector: 'head', html: '<head>...</head>', note: 'No <meta name="description"> found' }]);
   else if (descText.length < 50 || descText.length > 170) add('seo-description-length', [{ ...node(desc), note: `${descText.length} characters` }]);
-  // Level-1 headings: hidden ones count too (a slide show has one per slide). An h1 under a
+  // Level-1 headings: hidden ones are listed too (a slide show has one per slide), but only
+  // when more than one is on the page for real. One h1 that shows next to one that is switched
+  // off with display: none (the "empty basket" heading while the basket has items) is one h1:
+  // no visitor and no screen reader meets the other. An h1 under a
   // smaller heading of the page itself (not the site's header or menus) is not the top one.
   const h1s: Element[] = [];
   const under = new Map<Element, Element>();
@@ -539,8 +545,9 @@ function customChecks(pageUrl: string, settings: ScanSettings, focusCheck = true
     if (s) parts.push(`Comes after the smaller heading <${s.tagName.toLowerCase()}> "${(s.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 50)}"`);
     return parts.join('. ') || undefined;
   };
-  if (h1s.length > 1) add('seo-multiple-h1', nodes(h1s, h1Note));
-  else if (h1s.length === 1 && under.has(h1s[0]) && isVisible(h1s[0])) add('seo-multiple-h1', nodes(h1s, h1Note));
+  const h1Shown = h1s.filter((h) => (h as HTMLElement).getClientRects().length > 0);
+  if (h1Shown.length > 1) add('seo-multiple-h1', nodes(h1s, h1Note));
+  else if (h1Shown.length === 1 && under.has(h1Shown[0]) && isVisible(h1Shown[0])) add('seo-multiple-h1', nodes(h1Shown, h1Note));
   if (!doc.querySelector('link[rel~="canonical" i]')) add('seo-canonical-missing', [{ selector: 'head', html: '<head>...</head>', note: 'No <link rel="canonical"> found' }]);
   add('seo-noindex', nodes(q('meta[name="robots" i], meta[name="googlebot" i]').filter((m) => /noindex/i.test(m.getAttribute('content') || ''))));
   if (!doc.querySelector('meta[property="og:title"], meta[property="og:image"]'))

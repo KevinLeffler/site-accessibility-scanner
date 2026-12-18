@@ -128,11 +128,11 @@ export function finalizeReport(report: Report): Report {
 export const SLOW_PAGE_MS = 5000;
 
 /** Keeps how long the page's HTML took to download, and reports it when that is slow. */
-export function noteDownloadTime(page: PageResult, ms: number | undefined, categories: Category[]): void {
+export function noteDownloadTime(page: PageResult, ms: number | undefined, categories: Category[], twice = false): void {
   if (!ms || ms <= 0 || page.error) return;
   page.stats.downloadMs = Math.round(ms);
   if (ms > SLOW_PAGE_MS && categories.includes('usability'))
-    page.issues.push(ruleIssue('perf-slow-page', [{ selector: 'html', html: '<html>', note: `The HTML took ${(ms / 1000).toFixed(1)} seconds to download` }]));
+    page.issues.push(ruleIssue('perf-slow-page', [{ selector: 'html', html: '<html>', note: `The HTML took ${(ms / 1000).toFixed(1)} seconds to download${twice ? ' (asked for twice; this is the faster time)' : ''}` }]));
 }
 
 /**

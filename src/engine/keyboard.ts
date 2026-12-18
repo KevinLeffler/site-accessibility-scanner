@@ -24,7 +24,17 @@ const WIDGET_ROLES = /^(button|link|checkbox|radio|switch|tab|menuitem|menuitemc
 function rendered(el: Element): boolean {
   if (!(el as HTMLElement).getClientRects?.().length) return false;
   const cs = getComputedStyle(el);
-  return cs.visibility !== 'hidden' && cs.display !== 'none';
+  if (cs.visibility === 'hidden' || cs.display === 'none') return false;
+  // Inside a closed <details> (a filter group, an accordion): the browser keeps its boxes but
+  // Tab does not go there. Only the <summary> of the closed one can be reached.
+  for (let d = el.parentElement?.closest('details:not([open])'); d; d = d.parentElement?.closest('details:not([open])') ?? null) {
+    const summary = [...d.children].find((c) => c.tagName === 'SUMMARY');
+    if (!summary || !summary.contains(el)) return false;
+  }
+  // content-visibility: hidden (how browsers close <details>, and what pages use for folded parts).
+  const check = (el as Element & { checkVisibility?: () => boolean }).checkVisibility;
+  if (typeof check === 'function' && !check.call(el)) return false;
+  return true;
 }
 
 function disabled(el: Element): boolean {
@@ -64,9 +74,12 @@ function seen(el: Element): boolean {
     const cs = getComputedStyle(a);
     if (parseFloat(cs.opacity) === 0) return false;
     if (/^(rect\(0|rect\(1px)/.test(cs.clip) || /inset\(50%|circle\(0/.test(cs.clipPath)) return false;
-    if (a !== el && /hidden|clip|auto|scroll/.test(cs.overflow)) {
+    // A box that scrolls (auto, scroll) brings the focused element into view by itself, as a
+    // row of thumbnails does. Only a box that cuts its content off for good hides it.
+    const cutX = /hidden|clip/.test(cs.overflowX), cutY = /hidden|clip/.test(cs.overflowY);
+    if (a !== el && (cutX || cutY)) {
       const p = a.getBoundingClientRect();
-      box = { l: Math.max(box.l, p.left), t: Math.max(box.t, p.top), r: Math.min(box.r, p.right), b: Math.min(box.b, p.bottom) };
+      box = { l: cutX ? Math.max(box.l, p.left) : box.l, t: cutY ? Math.max(box.t, p.top) : box.t, r: cutX ? Math.min(box.r, p.right) : box.r, b: cutY ? Math.min(box.b, p.bottom) : box.b };
       if ((box.r - box.l) * (box.b - box.t) < 4 && cs.position !== 'fixed') return false;
     }
     if (cs.position === 'fixed') break;
@@ -135,6 +148,9 @@ export function keyboardChecks(add: Add, nodes: Nodes, focusRuleMatch: (el: Elem
   const skipped = new Set<Element>();
   for (const el of order.slice(0, 600)) {
     if (seen(el)) continue;
+    // A radio button or tick box that is hidden on purpose while its label is drawn as the
+    // button (size and colour pills): focus shows on the label. The label stands for it.
+    if (el instanceof HTMLInputElement && /^(radio|checkbox)$/.test(el.type) && [...(el.labels ?? [])].some((l) => seen(l))) continue;
     if (focusRuleMatch(el)) continue; // the page's :focus styles may bring it into view (skip links)
     if (withFocus(el, () => seen(el))) continue; // the page's own code shows it on focus
     hidden.push(el);
