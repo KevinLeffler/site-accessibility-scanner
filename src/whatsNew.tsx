@@ -19,6 +19,19 @@ interface Entry {
 /** Newest first. */
 export const WHATS_NEW: Entry[] = [
   {
+    version: '0.6.4',
+    items: [
+      {
+        title: 'Your numbers will drop: fewer false alarms',
+        text: 'The scan was checked against real pages, and ten kinds of finding turned out to be wrong much of the time. They are fixed. The biggest: "Keyboard focus goes to something you cannot see" no longer counts closed filter groups, size and colour buttons, or rows that scroll. Your site did not change: the scan did. Compare new reports with other new reports.',
+        important: true,
+      },
+      { title: 'Contrast', text: 'Text that is only there for screen readers is no longer judged. Text over a colour fade is now measured. What the scan cannot tell is listed as Medium, for a person to check, not as a High failure.' },
+      { title: 'Checked too early', text: 'A wide table that your site makes scrollable just after the page loads is no longer reported. A page that was slow once is asked for a second time before it is called slow.' },
+      { title: 'Smaller fixes', text: 'No more typos from words that a tag or a soft hyphen cuts in two. A hidden radio button is not "a choice with only one option". A sign-in hand-over step is not counted as a page. color-mix() with a plain colour line before it is fine.' },
+    ],
+  },
+  {
     version: '0.6.3',
     items: [
       {
