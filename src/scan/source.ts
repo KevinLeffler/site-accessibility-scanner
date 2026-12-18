@@ -517,7 +517,13 @@ function* decls(t: string, from: number, to: number, css: string, o: CssOpts, de
       yield ['std-css-unknown-property', node(css, pos, o, `"${prop}" is not a CSS property this browser knows`, code)];
       continue;
     }
-    for (const f of FEATURES) if (f.test(prop, value, seen)) yield ['compat-css-feature', node(css, pos, o, `${f.name} does not work in ${f.who}`, code)];
+    for (const f of FEATURES) {
+      if (!f.test(prop, value, seen)) continue;
+      // The same property, earlier in the same rule, written without the newer feature: older
+      // browsers use that line and skip this one. That is how a fallback is meant to be written.
+      if (list.some(([at, p2, v2]) => at < pos && p2 === prop && !f.test(p2, v2, seen))) continue;
+      yield ['compat-css-feature', node(css, pos, o, `${f.name} does not work in ${f.who}`, code)];
+    }
     // Values with variables, functions of other browsers or IE hacks cannot be judged here.
     if (!value) {
       yield ['std-css-invalid-value', node(css, pos, o, `${prop} has no value`, code)];

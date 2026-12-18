@@ -588,6 +588,9 @@ export function adviceChecks(add: Add, nodes: Nodes, isVisible: (el: Element) =>
   for (const el of q('[role]')) {
     if (same.length >= 40) break;
     const role = (el.getAttribute('role') || '').trim().toLowerCase().split(/\s+/)[0];
+    // role="list" on a list whose bullets were taken away with CSS is there on purpose: without
+    // it some Safari versions stop reading the list as a list.
+    if (role === 'list' && /^(UL|OL)$/.test(el.tagName) && getComputedStyle(el).listStyleType === 'none') continue;
     if (role && role === nativeRole(el)) same.push({ el, note: `role="${role}" on <${el.tagName.toLowerCase()}>, which is a ${role} already` });
   }
   add('std-role-redundant', nodes(same.map((x) => x.el), noteOf(same)), 'review');
@@ -640,7 +643,9 @@ export function adviceChecks(add: Add, nodes: Nodes, isVisible: (el: Element) =>
     const key = forms.get(form) + '|' + r.name;
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
-  const lone = [...groups.values()].filter((g) => g.length === 1).map((g) => g[0]);
+  // A lone radio in a part that is switched off (hidden, display: none) is there for the page's
+  // own scripts, not for people: nobody is shown a choice of one.
+  const lone = [...groups.values()].filter((g) => g.length === 1 && g[0].getClientRects().length > 0).map((g) => g[0]);
   add('use-single-radio', nodes(lone.slice(0, 15), (r) => `The only radio button named "${(r as HTMLInputElement).name}"`));
 }
 
@@ -879,6 +884,36 @@ export function hiddenParts(): Element[] {
 
 // ---------- words for the spelling check ----------
 
+/**
+ * The character right next to a piece of text, across the edges of inline tags (<span>, <b>,
+ * <em>): "" when a block edge, a line break or nothing comes first.
+ */
+function edgeChar(n: Node, dir: -1 | 1): string {
+  // A big first letter is often floated: the browser then calls it a block, but the word goes on.
+  const inline = (el: Element) => {
+    if (el.tagName === 'BR') return false;
+    const cs = getComputedStyle(el);
+    return /^(inline|contents)$/.test(cs.display) || (cs.float !== 'none' && (el.textContent || '').trim().length <= 2);
+  };
+  let cur: Node = n;
+  for (let hops = 0; hops < 8; hops++) {
+    const sib = dir < 0 ? cur.previousSibling : cur.nextSibling;
+    if (!sib) {
+      const p: Element | null = cur.parentElement;
+      if (!p || !inline(p)) return '';
+      cur = p;
+      continue;
+    }
+    if (sib.nodeType === 1 && !inline(sib as Element)) return '';
+    if (sib.nodeType === 1 || sib.nodeType === 3) {
+      const t = (sib.textContent || '').replace(/[\u00AD\u200C\u200D]/g, '');
+      if (t) return dir < 0 ? t[t.length - 1] : t[0];
+    }
+    cur = sib;
+  }
+  return '';
+}
+
 /** Lower-case words of the visible text, each with the first element it appears in. */
 export function collectWords(selectorFor: (el: Element) => string, isVisible: (el: Element) => boolean): { w: string; sel: string; ctx: string }[] {
   if (!document.body || !(document.documentElement.lang || 'en').toLowerCase().startsWith('en')) return [];
@@ -894,11 +929,17 @@ export function collectWords(selectorFor: (el: Element) => string, isVisible: (e
       seenParent.set(p, ok);
     }
     if (!ok) continue;
-    const t = n.textContent || '';
+    // A soft hyphen only says where a long word may break: it is not part of the word.
+    const t = (n.textContent || '').replace(/[\u00AD\u200C\u200D]/g, '');
+    // A word cut in two by a tag (a big first letter, one bold letter): the piece in this
+    // text is not a word of its own.
+    const before = /^[a-z]/i.test(t) ? edgeChar(n, -1) : '';
+    const after = /[a-z]$/i.test(t) ? edgeChar(n, 1) : '';
     for (const m of t.matchAll(/(?<![\p{L}\p{N}@./_'’-])[a-z]{3,}(?:['’][a-z]+)?(?![\p{L}\p{N}@_-]|\.[a-z])/gu)) {
       const w = m[0].replace(/’/g, "'");
-      if (out.has(w)) continue;
       const i = m.index ?? 0;
+      if ((i === 0 && /[\p{L}\p{N}]/u.test(before)) || (i + m[0].length === t.length && /[\p{L}\p{N}]/u.test(after))) continue;
+      if (out.has(w)) continue;
       out.set(w, { w, sel: selectorFor(p), ctx: t.slice(Math.max(0, i - 30), i + w.length + 30).replace(/\s+/g, ' ').trim() });
     }
   }

@@ -178,6 +178,9 @@ function prepareHtml(html: string, pageUrl: string, settings: ScanSettings, id: 
  * original HTML (page scripts can remove links, e.g. a shop widget).
  * `sheets` are style sheet files to check (each file once per scan).
  */
+/** Findings a page's own scripts often put right just after it loads. */
+const SCRIPT_FIXED = new Set(['scrollable-region-focusable']);
+
 export async function scanHtml(
   html: string,
   pageUrl: string,
@@ -219,6 +222,18 @@ export async function scanHtml(
       page.stats.scripts = true;
     }
   } else if (withScripts && !page.error) page.stats.scripts = true;
+  // Findings the page's own scripts are known to put right once the page has loaded (a wide
+  // table made scrollable from the keyboard): seen without scripts, they are looked at again
+  // with the scripts running, and kept only if they are still there.
+  if (!settings.runScripts && !page.stats.scripts) {
+    const early = (r: PageResult | null) => !!r && !r.error && r.issues.some((i) => SCRIPT_FIXED.has(i.rule));
+    const still = async (r: PageResult, part: 'main' | 'sizes') => {
+      const again = await scanInFrame(html, pageUrl, { ...settings, runScripts: true }, host, inlineCss, false, part === 'sizes' && phoneDeep, part);
+      if (!again.error) r.issues = r.issues.filter((i) => !SCRIPT_FIXED.has(i.rule) || again.issues.some((a) => a.rule === i.rule));
+    };
+    if (early(page)) await still(page, 'main');
+    if (sizes && early(sizes)) await still(sizes, 'sizes');
+  }
   if (!page.error && sizes && !sizes.error) addOtherSizes(page, sizes, settings, phoneDeep);
   delete page.needsScripts;
   page.layout = layout;
