@@ -468,6 +468,13 @@ export const RULES: Record<string, RuleMeta> = {
     why: 'The page collects data (forms or trackers) but no link to a privacy policy was found.',
     fix: 'Add a "Privacy policy" link, usually in the footer of every page.',
   },
+  'priv-requests-email-only': {
+    category: 'privacy', severity: 'minor', kind: 'review',
+    title: 'Privacy requests: only an email address was found',
+    why: 'This privacy page speaks about California privacy rights and gives an email address, but no web form, request link or phone number was found on it. From January 1, 2027, a business that sells only online and is covered by the California privacy law must give an email address and also an online way, such as a web form, to ask to see, correct or delete personal data. Many small businesses are too small for this law to cover them.',
+    fix: 'Check if the California privacy law covers your business (ask a lawyer if you are not sure). If it does, add a short web form for privacy requests, link to it from this page, and keep the email address. A business that also has physical stores needs at least two ways to ask, and one of them must be a toll-free phone number.',
+    standards: ['California Civil Code 1798.130(a)(1)(A)'],
+  },
   'priv-target-blank-opener': {
     category: 'privacy', severity: 'minor',
     title: 'New-tab link to another site without rel="noopener"',

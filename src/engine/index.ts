@@ -382,6 +382,12 @@ const CONSENT_MODE = /gtag\(\s*['"]consent['"]\s*,\s*['"]default['"]/;
 const AD_TRACKERS = new Set(['Google Ads', 'Meta (Facebook) Pixel', 'Microsoft Ads', 'X (Twitter) Ads', 'LinkedIn Insight', 'TikTok Pixel', 'Pinterest Tag']);
 const OPT_OUT_LINK = /do not sell|do not share|don.t sell|privacy choices|opt[\s-]?out|cookie (settings|preferences)|manage (cookies|consent)/i;
 
+// The California privacy law, and the ways a privacy page can offer to take a request about someone's data.
+const CALIFORNIA_LAW = /\bCCPA\b|\bCPRA\b|california (consumer )?privacy|california (residents?|consumers?)/i;
+const REQUEST_FORM = /\b(web|online|request|contact|privacy|this|our|the|following) ?form\b|\bportal\b|privacy choices/i;
+const REQUEST_LINK = /(submit|make|send|start|file) (a|an|your)( \w+){0,3} request|request (center|centre|page)|data request|delete my|access my/i;
+const PHONE_NUMBER = /(\+?1[\s.-]?)?(\(\d{3}\)|\b\d{3})[\s.-]?\d{3}[\s.-]\d{4}\b|\b1?[\s.-]?8(00|33|44|55|66|77|88)[\s.-][A-Z\d][A-Z\d.-]{5,}/;
+
 const TRACKERS: [RegExp, string][] = [
   [/google-analytics\.com|googletagmanager\.com\/gtag|gtag\/js/, 'Google Analytics'],
   [/googletagmanager\.com\/gtm/, 'Google Tag Manager'],
@@ -705,6 +711,30 @@ function customChecks(pageUrl: string, settings: ScanSettings, focusCheck = true
   const collects = found.size > 0 || q('form input:not([type=hidden]):not([type=search]):not([type=submit])').length > 0;
   const policy = links.some((a) => /privacy|datenschutz|confidentialit/i.test((a.textContent || '') + ' ' + a.getAttribute('href')));
   if (collects && !policy) add('priv-no-policy-link', [{ selector: 'body', html: '<body>', note: 'No link with "privacy" in its text or address' }]);
+  // Privacy requests by email only (California, from January 1, 2027). Only on the privacy page itself,
+  // and only when nothing on it looks like a form, a request link or a phone number.
+  const heading = doc.title + ' ' + q('h1').map((h) => h.textContent || '').join(' ');
+  if (/privacy/i.test(heading)) {
+    const text = (doc.body?.innerText || '').replace(/\s+/g, ' ');
+    const mail = links.find((a) => /^\s*mailto:/i.test(a.getAttribute('href')!));
+    const typed = text.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/)?.[0];
+    if ((mail || typed) && CALIFORNIA_LAW.test(text)) {
+      const chrome = 'header, footer, nav, [role=banner], [role=contentinfo], [role=navigation]';
+      const phone = PHONE_NUMBER.test(text) || links.some((a) => /^\s*tel:/i.test(a.getAttribute('href')!));
+      const form = q('form').some((f) => !!f.querySelector('textarea, select') || f.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=search])').length > 1);
+      const online = links.some((a) => {
+        if (/^\s*(mailto|tel):/i.test(a.getAttribute('href')!)) return false;
+        const words = (a.textContent || '') + ' ' + (a.getAttribute('aria-label') || '');
+        const address = a.getAttribute('href')!;
+        if (REQUEST_FORM.test(words) || REQUEST_LINK.test(words) || /dsar|webform|privacy-?(request|choices|portal)|data-?request/i.test(address)) return true;
+        return !a.closest(chrome) && /contact/i.test(words + ' ' + address);
+      });
+      // A form from a privacy tool sits in a frame the scan cannot read, so any shown frame counts as one.
+      const frame = q('iframe').some((f) => isVisible(f));
+      if (!phone && !form && !online && !frame && !REQUEST_FORM.test(text.replace(/[\w.+-]+@\S+/g, ' ')))
+        add('priv-requests-email-only', mail ? nodes([mail]) : [{ selector: 'body', html: '<body>', note: 'Email address in the text: ' + typed }]);
+    }
+  }
   add(
     'priv-target-blank-opener',
     nodes(links.filter((a) => a.target === '_blank' && resolve(a.getAttribute('href'), base)?.host !== pageHost && !/noopener|noreferrer/i.test(a.rel)).slice(0, 15)),

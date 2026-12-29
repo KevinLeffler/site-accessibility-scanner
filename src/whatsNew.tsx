@@ -19,6 +19,15 @@ interface Entry {
 /** Newest first. */
 export const WHATS_NEW: Entry[] = [
   {
+    version: '0.6.5',
+    items: [
+      {
+        title: 'New: a California privacy rule that starts January 1, 2027',
+        text: 'Some businesses that sell only online must give people a web form, not just an email address, to ask to see, correct or delete their personal data. If your privacy page speaks about California rights and the scan finds only an email address, it is now listed under Needs manual review. Many small businesses are too small for this law to cover them.',
+      },
+    ],
+  },
+  {
     version: '0.6.4',
     items: [
       {

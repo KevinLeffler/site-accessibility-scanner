@@ -62,7 +62,7 @@ The same header, footer or product-card problem repeats on every page of a big s
 | Browsers & phones | Missing viewport, plugins, mixed content, old IE code, CSS features some browsers lack |
 | Usability | Vague link text, images without size, no favicon, spelling (with a dictionary for each site), small body text, long bold or italic runs, underlined text that is not a link, no search box |
 | AI search & agents | robots.txt blocking AI crawlers, missing or broken schema.org structured data, products without price/stock, content only built by JavaScript, no sitemap, no llms.txt, noai tags |
-| Privacy & security | Insecure pages and forms, third-party trackers, missing privacy-policy link, `target=_blank` without `noopener` |
+| Privacy & security | Insecure pages and forms, third-party trackers, missing privacy-policy link, privacy requests by email only, `target=_blank` without `noopener` |
 
 Each problem maps to WCAG 2.x, Section 508, EN 301 549 and the [WCAG 3 working draft](https://github.com/w3c/wcag3). Problems most often named in ADA demand letters are flagged.
 
