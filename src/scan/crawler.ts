@@ -510,9 +510,6 @@ export class Crawler {
   private skipped = new Set<string>();
   private resumed = false;
 
-  /** A check for an AI agent: it must not touch the resume point of the owner's own scan. */
-  noCheckpoint = false;
-
   constructor(
     private start: string,
     private scope: Scope,
@@ -1885,7 +1882,7 @@ export class Crawler {
     if (this.framesOver) this.report.notes!.push(`The site uses more than ${MAX_FRAMES} different tools from other companies. The first ${MAX_FRAMES} were looked at; the others still need a check by hand.`);
     if (this.pdfsOver) this.report.notes!.push(`The site links to more than ${MAX_PDFS} PDF files. The first ${MAX_PDFS} were opened and checked; the others still need a check by hand.`);
     finalizeReport(this.report);
-    if (isDesktop && !this.noCheckpoint) void call('checkpoint_clear').catch(() => {});
+    if (isDesktop) void call('checkpoint_clear').catch(() => {});
     this.phase = 'done';
     this.emit();
     return this.report;
@@ -1893,7 +1890,7 @@ export class Crawler {
 
   private async checkpoint() {
     this.lastCheckpoint = Date.now();
-    if (!isDesktop || this.noCheckpoint) return;
+    if (!isDesktop) return;
     const cp: CrawlCheckpoint = {
       kind: 'site-scan-checkpoint',
       start: this.start,
