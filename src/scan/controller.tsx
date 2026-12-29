@@ -10,6 +10,8 @@ import { toMarkdown, toFullList, planCut, FIX_PLAN_FILE, FULL_LIST_FILE } from '
 import { compareReports, notifyContent } from '../shared/notify';
 import { siteName } from '../shared/report';
 import { go } from '../ui/common';
+import { answerTool, handOffFiles, reportScore, type HandOff, type ToolCall } from './agent';
+import { pagesChecked } from '../shared/report';
 
 /** A short job that is not a site crawl (uploaded files, pasted HTML). */
 export interface QuickJob {
@@ -88,6 +90,7 @@ export function ScanProvider({ children }: { children: ReactNode }) {
 
   const finish = useCallback(async (report: Report, job: LaunchJob | null) => {
     const size = await saveReport(report);
+    await handOff(report);
     if (job) await finishScheduled(report, job);
     setRunning(false);
     busy.current = false;
@@ -170,6 +173,36 @@ export function ScanProvider({ children }: { children: ReactNode }) {
       });
   };
 
+  // Started for an AI agent (--mcp): answer its tool calls, one at a time, for as long as the app runs.
+  useEffect(() => {
+    if (!isDesktop || mcpStarted) return;
+    mcpStarted = true;
+    const checkPage = async (url: string, st: ScanSettings) => {
+      while (!host.current) await new Promise((r) => setTimeout(r, 30));
+      const c = new Crawler(normalizeUrl(url), 'page', st, () => host.current, () => {}, undefined, true);
+      c.noCheckpoint = true;
+      return c.run();
+    };
+    void (async () => {
+      let reply: { id: number; text: string; isError: boolean } | null = null;
+      for (;;) {
+        // null = the app was not started for an agent. { idle } = no call yet: ask again.
+        let next: (ToolCall & { idle?: boolean }) | null;
+        try {
+          next = await call<(ToolCall & { idle?: boolean }) | null>('mcp_next', { reply });
+        } catch {
+          await new Promise((r) => setTimeout(r, 1000));
+          continue;
+        }
+        if (!next) return;
+        reply = null;
+        if (next.idle) continue;
+        const answer = await answerTool(next, checkPage);
+        reply = { id: next.id, text: answer.text, isError: !!answer.isError };
+      }
+    })();
+  }, []);
+
   // Offer to carry on with a scan that did not finish last time; run a scheduled job.
   useEffect(() => {
     if (!isDesktop) return;
@@ -202,6 +235,28 @@ export function ScanProvider({ children }: { children: ReactNode }) {
     scheduled, launchChecked, dialogOpen, setDialogOpen,
   };
   return <ScanContext.Provider value={value}>{children}</ScanContext.Provider>;
+}
+
+/** One loop answers the agent's calls, also when React runs the effect twice. */
+let mcpStarted = false;
+
+/**
+ * After a scan of a website: when the owner picked a folder for this site, write the fix
+ * plan and the report there, and start the owner's command (see agent.rs).
+ */
+async function handOff(report: Report) {
+  if (!isDesktop || report.source.mode !== 'url') return;
+  const log = (t: string) => call('log_line', { text: 'hand-off ' + siteName(report) + ': ' + t }).catch(() => {});
+  try {
+    const settings = await call<{ rules: unknown[] }>('agent_settings_load');
+    if (!settings.rules?.length) return;
+    const out = await call<HandOff>('agent_hand_off', {
+      site: siteName(report), checked: pagesChecked(report) > 0, score: reportScore(report), files: await handOffFiles(report),
+    });
+    if (out.folder) void log(`files written to ${out.folder}` + (out.started ? `, command started (output: ${out.log})` : out.note ? `, ${out.note}` : ''));
+  } catch (e) {
+    void log('failed: ' + String((e as Error)?.message || e));
+  }
 }
 
 /** After a scheduled scan: save the files, send email / chat message, close the app. */

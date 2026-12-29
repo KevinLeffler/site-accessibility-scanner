@@ -52,6 +52,12 @@ const COMMANDS: &[&str] = &[
     "browser_site",
     "browser_person_open",
     "browser_person_done",
+    "agent_settings_load",
+    "agent_settings_save",
+    "agent_info",
+    "agent_pick_folder",
+    "agent_hand_off",
+    "mcp_next",
 ];
 
 fn main() {

@@ -39,6 +39,11 @@ export function summarize(r: Report): ReportSummary {
 
 let indexCache: ReportSummary[] | null = null;
 
+/** Reads the list of saved reports again next time (another copy of the app may have saved one). */
+export function forgetReportList() {
+  indexCache = null;
+}
+
 export async function listReports(): Promise<ReportSummary[]> {
   if (indexCache) return indexCache;
   try {
