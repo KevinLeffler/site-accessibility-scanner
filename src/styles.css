@@ -241,6 +241,8 @@ table.data td.url { max-width: 460px; overflow: hidden; text-overflow: ellipsis;
 .whats-new-foot { display: flex; justify-content: flex-end; margin-top: 20px; }
 .prompt-box { background: #0d1116; border: 1px solid var(--line-2); border-radius: 10px; padding: 12px 14px; font-family: var(--mono); font-size: 0.82rem; white-space: pre-wrap; color: #d7dee8; max-height: 190px; overflow: auto; }
 .step-card { display: grid; grid-template-columns: 34px 1fr; gap: 14px; padding: 16px 0; border-top: 1px solid var(--line); }
+.claude-where { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0 22px; }
+.claude-where legend { padding: 0; }
 .step-card .n { width: 34px; height: 34px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); font-weight: 800; display: grid; place-items: center; }
 .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--accent); color: var(--accent-ink); font-weight: 700; padding: 10px 18px; border-radius: 10px; z-index: 60; box-shadow: var(--shadow); }
 

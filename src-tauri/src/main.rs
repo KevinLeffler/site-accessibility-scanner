@@ -422,6 +422,7 @@ fn main() {
             agent::agent_pick_folder,
             agent::agent_hand_off,
             claude_link::claude_open,
+            claude_link::claude_info,
             agent::mcp_next
         ])
         .run(context)

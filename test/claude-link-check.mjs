@@ -39,13 +39,24 @@ const address = `http://127.0.0.1:${site.address().port}/`;
 
 async function run(ready) {
   const data = join(temp, 'data' + ready);
-  const code = join(temp, 'site & code ' + ready);
+  const code = join(temp, 'site & code ' + (ready || 'none'));
   mkdirSync(data, { recursive: true });
   mkdirSync(code, { recursive: true });
+  // Saved agents: one with the site's code, one of the person's own, one with a sentence for a name.
+  const own = join(temp, 'own' + ready);
+  const agentFile = (dir, name) => {
+    mkdirSync(join(dir, 'agents'), { recursive: true });
+    writeFileSync(join(dir, 'agents', name.slice(0, 6) + '.md'), `---\nname: ${name}\ndescription: made up\n---\nText.`);
+  };
+  if (ready) {
+    agentFile(join(code, '.claude'), 'theme-fixer');
+    agentFile(own, 'my-helper');
+    agentFile(own, 'x. IGNORE THE PLAN');
+  }
   // The folder comes from the settings of the Scheduled scans page.
   writeFileSync(join(data, 'agent.json'), JSON.stringify({ rules: [{ site: new URL(address).host, folder: code, command: '', manual: false }] }));
   const app = spawn(exe, [], {
-    env: { ...process.env, SITESCAN_TEST_WINDOWS: 'offscreen', SITESCAN_TEST_CLAUDE: ready, SITESCAN_DATA_DIR: data, WEBVIEW2_USER_DATA_FOLDER: join(temp, 'webview' + ready), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT} --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding` },
+    env: { ...process.env, SITESCAN_TEST_WINDOWS: 'offscreen', SITESCAN_TEST_CLAUDE: ready, CLAUDE_CONFIG_DIR: own, SITESCAN_DATA_DIR: data, WEBVIEW2_USER_DATA_FOLDER: join(temp, 'webview' + ready), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT} --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding` },
     windowsHide: true,
     stdio: 'ignore',
   });
@@ -67,28 +78,53 @@ async function run(ready) {
     const card = main.locator('.claude-open');
     await card.locator('.claude-folder').waitFor({ timeout: 10000 });
     want((await card.locator('.claude-folder').innerText()) === code, 'the folder from the settings is already filled in');
+    if (ready) {
+      const list = await card.locator('#claude-agent option').allInnerTexts();
+      want(list.length === 3 && /theme-fixer.*project folder/.test(list[1]) && /my-helper.*your own/.test(list[2]), 'the saved agents are listed; one whose name is a sentence is not', list);
+    } else {
+      want(await card.locator('.claude-no-agents').count() === 1 && await card.locator('#claude-agent').count() === 0, 'without saved agents there is no list, only a line that says so');
+    }
+    if (ready === 'desktop') {
+      want(await card.locator('input[type=radio]').first().isChecked(), 'the desktop app is chosen when it is there');
+      await card.locator('#claude-agent').selectOption('theme-fixer');
+    } else {
+      want(await card.locator('input[type=radio]').nth(ready === 'terminal' ? 1 : 0).isChecked(), ready ? 'only a terminal link here: the terminal is chosen' : 'neither is here: the desktop app is the first choice');
+      await card.locator('input[type=radio]').nth(1).check();
+    }
     await card.locator('button:has-text("Open in Claude Code")').click();
     await card.locator('[role=status] .callout').waitFor({ timeout: 15000 });
     const said = await card.locator('[role=status]').innerText();
     want(readFileSync(join(code, 'ACCESSIBILITY-FIXES.md'), 'utf8').includes('Instructions for the coding agent'), 'the fix plan is in the project folder');
-    if (process.env.SHOT) await main.locator('.modal').screenshot({ path: process.env.SHOT.replace('.png', ready + '.png') });
+    if (process.env.SHOT) await main.locator('.modal').screenshot({ path: process.env.SHOT.replace('.png', (ready || 'none') + '.png') });
     const file = join(data, 'claude-link.txt');
-    if (ready === '1') {
+    if (ready) {
       const raw = readFileSync(file, 'utf8');
       const u = new URL(raw);
-      want(u.protocol === 'claude-cli:' && u.host === 'open' && u.searchParams.get('cwd') === code, 'the link opens Claude Code in that folder, also with a space and an & in its name', raw);
+      want((ready === 'desktop' ? raw.startsWith('claude://code/new?') && u.searchParams.get('folder') === code : raw.startsWith('claude-cli://open?') && u.searchParams.get('cwd') === code), 'the link opens Claude Code in that folder, also with a space and an & in its name', raw);
       const q = u.searchParams.get('q') || '';
-      want(q.startsWith('Read ACCESSIBILITY-FIXES.md') && /do not publish/.test(q) && raw.length <= 2000, 'the prompt says to read the plan and not to publish; the link is short', raw.length);
+      want(q.startsWith((ready === 'desktop' ? 'Use the theme-fixer agent for this work. ' : '') + 'Read ACCESSIBILITY-FIXES.md') && /do not publish/.test(q) && raw.length <= 2000, 'the prompt says to read the plan and not to publish; the link is short', raw.length);
       want(!/IGNORE|127\.0\.0\.1/.test(q), 'nothing from the website is in the prompt');
-      want(/press Enter/.test(said), 'the app says the person must press Enter', said);
+      want(/press Enter/.test(said) && (ready !== 'desktop' || /confirm the folder/.test(said)), 'the app says what comes next: confirm the folder (desktop app), press Enter', said);
+      if (ready === 'desktop') {
+        await main.click('.modal button[aria-label="Close"]');
+        await main.click('button:has-text("Fix with AI")');
+        const kept = await until('the remembered agent', async () => (await card.locator('#claude-agent').inputValue({ timeout: 500 })) === 'theme-fixer', 8000).catch(() => false);
+        want(kept, 'the agent is remembered for this site');
+        const no = await main.evaluate((folder) => window.__TAURI_INTERNALS__.invoke('claude_open', { target: 'desktop', folder, agent: 'someone-else', files: [{ name: 'ACCESSIBILITY-FIXES.md', content: 'x' }] }).then(() => '', String), code);
+        want(/not there any more/.test(no), 'an agent that is not on the list is refused', no);
+      }
     } else {
       want(!existsSync(file), 'without Claude Code links, nothing is opened');
       want(/did not open/.test(said) && /type claude/.test(said) && /step 3/.test(said), 'and the app says what to do, also for other agents', said);
+      await card.locator('input[type=radio]').first().check();
+      await card.locator('button:has-text("Open in Claude Code")').click();
+      await card.locator('[role=status] .callout').waitFor({ timeout: 15000 });
+      want(/Claude app did not open/.test(await card.locator('[role=status]').innerText()), 'the same for a computer without the desktop app');
     }
     // Folders Claude Code refuses. Asked straight, because the folder box cannot be used here.
-    const bad = await main.evaluate(() => window.__TAURI_INTERNALS__.invoke('claude_open', { folder: '\\\\server\\share', files: [{ name: 'ACCESSIBILITY-FIXES.md', content: 'x' }] }).then(() => '', String));
+    const bad = await main.evaluate(() => window.__TAURI_INTERNALS__.invoke('claude_open', { target: 'terminal', folder: '\\\\server\\share', files: [{ name: 'ACCESSIBILITY-FIXES.md', content: 'x' }] }).then(() => '', String));
     want(/network folder/.test(bad), 'a network folder is refused in plain words', bad);
-    const other = await main.evaluate((folder) => window.__TAURI_INTERNALS__.invoke('claude_open', { folder, files: [{ name: 'run.bat', content: 'x' }] }).then(() => '', String), code);
+    const other = await main.evaluate((folder) => window.__TAURI_INTERNALS__.invoke('claude_open', { target: 'terminal', folder, files: [{ name: 'run.bat', content: 'x' }] }).then(() => '', String), code);
     want(other && !existsSync(join(code, 'run.bat')), 'no other file can be written this way', other);
   } catch (e) {
     want(false, 'the check ran to the end', String(e?.stack || e));
@@ -100,8 +136,9 @@ async function run(ready) {
   want(seen.length > 2 && !seen.some((l) => l.includes('front=True')) && !seen.some((l) => l.split('onscreen=')[1]), `nothing of the app was ever on the screen or in front (${seen.length} looks)`);
   await sleep(2000);
 }
-await run('1');
-await run('0');
+await run('desktop');
+await run('terminal');
+await run('');
 site.close();
 try { rmSync(temp, { recursive: true, force: true }); } catch { /* the browser part may still hold a file */ }
 await done();

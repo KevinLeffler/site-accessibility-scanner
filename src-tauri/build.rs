@@ -58,6 +58,7 @@ const COMMANDS: &[&str] = &[
     "agent_pick_folder",
     "agent_hand_off",
     "claude_open",
+    "claude_info",
     "mcp_next",
 ];
 
