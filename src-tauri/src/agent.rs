@@ -177,7 +177,7 @@ fn start_command_with(command: &str, folder: &PathBuf, env: &[(&str, String)], l
 
 /// The only files a hand-off writes. The folder is the owner's project: a page must never be
 /// able to put a file of another name there (an agent's own instruction file, a config).
-const FILES: [&str; 4] = ["ACCESSIBILITY-FIXES.md", "ACCESSIBILITY-FIXES-ALL.json", "accessibility-report.json", "accessibility-summary.txt"];
+pub const FILES: [&str; 4] = ["ACCESSIBILITY-FIXES.md", "ACCESSIBILITY-FIXES-ALL.json", "accessibility-report.json", "accessibility-summary.txt"];
 
 /// After a scan: writes the files into the folder picked for this site and starts the
 /// owner's command there. `site` is the scanned site's host name. `checked` = at least one

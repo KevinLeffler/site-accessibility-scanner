@@ -57,6 +57,7 @@
     "allow-agent-info",
     "allow-agent-pick-folder",
     "allow-agent-hand-off",
+    "allow-claude-open",
     "allow-mcp-next"
   ]
 }

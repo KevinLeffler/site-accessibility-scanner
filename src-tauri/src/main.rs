@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod browser;
+mod claude_link;
 mod net;
 mod agent;
 mod sched;
@@ -420,6 +421,7 @@ fn main() {
             agent::agent_info,
             agent::agent_pick_folder,
             agent::agent_hand_off,
+            claude_link::claude_open,
             agent::mcp_next
         ])
         .run(context)

@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Category, Report, Severity } from '../shared/types';
 import { CATEGORY_INFO, SEVERITY_INFO } from '../shared/types';
 import { agentPrompt, FIX_PLAN_FILE, FULL_LIST_FILE, planCut, toFullList, toMarkdown } from '../shared/markdown';
+import { isDesktop } from '../desktop';
+import { OpenInClaude } from './OpenInClaude';
 import { CopyButton, Icon, saveFile, saveFiles, useToast } from '../ui/common';
 
 export function FixDialog({ report, onClose }: { report: Report; onClose: () => void }) {
@@ -58,6 +60,14 @@ export function FixDialog({ report, onClose }: { report: Report; onClose: () => 
           </div>
           <button className="btn btn-ghost btn-sm" type="button" onClick={onClose} aria-label="Close"><Icon name="x" /></button>
         </div>
+
+        {isDesktop && (
+          <OpenInClaude
+            report={report}
+            disabled={!cats.length}
+            files={() => [{ name: FIX_PLAN_FILE, content: md() }, ...(cut > 0 ? [{ name: FULL_LIST_FILE, content: toFullList(report, opts) }] : [])]}
+          />
+        )}
 
         <div className="step-card">
           <span className="n">1</span>
